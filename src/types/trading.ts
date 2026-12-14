@@ -454,9 +454,15 @@ export type QuantMarketCondition =
   | 'EXTREME_VOLATILITY';
 
 export interface QuantAnalystTimeframeLevel {
-  timeframe: '1H' | '4H' | '1D';
+  timeframe: '15m' | '1H' | '4H' | '1D';
   support: number | null;
   resistance: number | null;
+  ema20?: number | null;
+  ema50?: number | null;
+  rsi14?: number | null;
+  atr14?: number | null;
+  atrPct?: number | null;
+  trend?: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
   note: string;
 }
 
@@ -464,6 +470,7 @@ export interface QuantAnalystSource {
   title: string;
   url: string;
   domain: string;
+  publishedAt?: string;
 }
 
 export interface QuantAnalystReport {
@@ -473,14 +480,18 @@ export interface QuantAnalystReport {
   createdAt: number;
   hasChartImage: boolean;
   chartPriorityNote?: string;
+  userFocusNote?: string;
   // 1. Berita Global & Sentimen Makro (24-72 Jam Terakhir)
   macroNews: string[];
   coinNews: string[];
   sentiment: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  sentimentScoreNum?: number;
   sentimentReason: string;
   sources: QuantAnalystSource[];
   // 2. Analisis Teknikal & Struktur Pasar
   currentPrice: number;
+  change24hPct?: number | null;
+  volume24hUsd?: number | null;
   priceSource: string;
   marketCondition: QuantMarketCondition;
   marketStructureSummary: string;

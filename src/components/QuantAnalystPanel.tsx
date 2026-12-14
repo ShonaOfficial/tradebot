@@ -206,6 +206,115 @@ function buildCopyableReportText(report: QuantAnalystReport): string {
   return lines.join('\n');
 }
 
+function formatCompactUsd(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 'N/A';
+  if (value >= 1_000_000_000) return `$${(value / 1_000_000_000).toFixed(2)}B`;
+  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(2)}M`;
+  if (value >= 1_000) return `$${(value / 1_000).toFixed(1)}K`;
+  return `$${value.toFixed(0)}`;
+}
+
+function buildAiPromptExport(report: QuantAnalystReport): string {
+  const changeStr =
+    typeof report.change24hPct === 'number' && Number.isFinite(report.change24hPct)
+      ? `${report.change24hPct >= 0 ? '+' : ''}${report.change24hPct.toFixed(2)}%`
+      : 'N/A';
+  const volStr = formatCompactUsd(report.volume24hUsd);
+
+  const levelLines = report.keyLevels.map((lvl) => {
+    const parts = [
+      `${lvl.timeframe}:`,
+      lvl.trend ? `Tren ${lvl.trend}` : null,
+      typeof lvl.ema20 === 'number' && lvl.ema20 > 0 ? `EMA20=${formatPrice(lvl.ema20)}` : null,
+      typeof lvl.ema50 === 'number' && lvl.ema50 > 0 ? `EMA50=${formatPrice(lvl.ema50)}` : null,
+      typeof lvl.rsi14 === 'number' ? `RSI14=${lvl.rsi14.toFixed(1)}` : null,
+      typeof lvl.atr14 === 'number' && lvl.atr14 > 0
+        ? `ATR14=${formatPrice(lvl.atr14)}${typeof lvl.atrPct === 'number' ? ` (${lvl.atrPct.toFixed(2)}%)` : ''}`
+        : null,
+      `Support=${lvl.support ? formatPrice(lvl.support) : 'N/A'}`,
+      `Resistance=${lvl.resistance ? formatPrice(lvl.resistance) : 'N/A'}`,
+    ].filter(Boolean);
+    return `- ${parts.join(' | ')}`;
+  });
+
+  const newsLines = [
+    ...report.macroNews.map((n) => `- [Makro] ${n}`),
+    ...report.coinNews.map((n) => `- [${report.symbol}] ${n}`),
+  ];
+
+  const sourceLines = report.sources.slice(0, 5).map(
+    (s) => `- ${s.title || s.domain} (${s.domain}${s.publishedAt ? ` · ${s.publishedAt}` : ''}) ${s.url}`
+  );
+
+  const lines: string[] = [
+    'Kamu adalah Senior Crypto Quantitative Analyst, Macroeconomist, & Algorithmic Trading Strategist.',
+    'Analisis data pasar LIVE, indikator teknikal, dan berita RSS terbaru di bawah ini secara objektif. Terapkan Risk Management ketat (minimal Risk/Reward 1:2) dan sarankan WAIT & SEE bila pasar terlalu berisiko.',
+    '',
+    '=== DATA PASAR REAL-TIME (TERVERIFIKASI) ===',
+    `- Pair / Pasar: ${report.symbol} (${report.category === 'spot' ? 'Spot' : 'Perpetual Futures'})`,
+    `- Harga Live: ${report.currentPrice > 0 ? `$${formatPrice(report.currentPrice)}` : 'N/A'} (Sumber: ${report.priceSource})`,
+    `- Perubahan 24 Jam: ${changeStr}`,
+    `- Volume 24 Jam: ${volStr}`,
+    `- Kondisi Pasar Lokal: ${MARKET_CONDITION_LABELS[report.marketCondition]}`,
+    '',
+    '=== INDIKATOR TEKNIKAL KUANTITATIF (EMA 20/50, RSI 14, ATR 14, SWING S/R) ===',
+    ...levelLines,
+    `- Ringkasan Struktur: ${report.marketStructureSummary}`,
+    '',
+    '=== BERITA GLOBAL & SENTIMEN RSS (24–72 JAM TERAKHIR) ===',
+    `- Skor Sentimen Lokal: ${SENTIMENT_LABELS[report.sentiment]}${
+      typeof report.sentimentScoreNum === 'number'
+        ? ` (${report.sentimentScoreNum >= 0 ? '+' : ''}${report.sentimentScoreNum})`
+        : ''
+    }`,
+    `- Alasan Sentimen: ${report.sentimentReason}`,
+    ...newsLines,
+    ...(sourceLines.length > 0 ? ['', 'Sumber Berita:', ...sourceLines] : []),
+    '',
+    '=== REKOMENDASI BOT & SKENARIO AWAL (MESIN LOKAL TRADEBOT) ===',
+    `- Rekomendasi Bot: ${report.recommendedBotLabel} (Bias: ${report.bias})`,
+    `- Zona Entry: ${
+      report.entryZoneLow && report.entryZoneHigh
+        ? `$${formatPrice(report.entryZoneLow)} – $${formatPrice(report.entryZoneHigh)}`
+        : 'WAIT & SEE'
+    }`,
+    `- TP1: ${report.tp1 ? `$${formatPrice(report.tp1)}` : '-'} | TP2: ${report.tp2 ? `$${formatPrice(report.tp2)}` : '-'} | SL: ${report.stopLoss ? `$${formatPrice(report.stopLoss)}` : '-'}`,
+    `- Risk/Reward: ${report.riskRewardLabel} | Saran Leverage: ${
+      report.bias === 'WAIT' || report.category === 'spot'
+        ? '1x (Spot / Tahan)'
+        : `${report.suggestedLeverageMin}x–${report.suggestedLeverageMax}x`
+    }`,
+  ];
+
+  if (report.gridParams) {
+    lines.push(
+      `- Parameter Grid Bot: Bawah $${formatPrice(report.gridParams.lowerPrice)} – Atas $${formatPrice(report.gridParams.upperPrice)} (${report.gridParams.gridCount} Grid)`
+    );
+  }
+  if (report.dcaParams) {
+    lines.push(
+      `- Parameter DCA Bot: Jarak Beli ${report.dcaParams.stepPct}% · ${report.dcaParams.safetyOrders} Safety Order · Batas Aman -${report.dcaParams.maxDropLimitPct}%`
+    );
+  }
+  if (report.userFocusNote) {
+    lines.push('', `=== CATATAN FOKUS USER ===`, report.userFocusNote);
+  }
+  if (report.hasChartImage) {
+    lines.push(
+      '',
+      '(Catatan: Saya juga melampirkan tangkapan layar chart. Jika gambar chart ikut saya tempelkan di chat ini, prioritaskan pembacaan struktur harga dari gambar chart tersebut.)'
+    );
+  }
+
+  lines.push(
+    '',
+    '=== PERMINTAAN ANALISIS ===',
+    'Validasi dan pertajam skenario di atas dalam 5 bagian: (1) Berita Global & Sentimen, (2) Struktur Teknikal & Level Kunci, (3) Rekomendasi Jenis Bot AI terbaik (Grid / DCA / Sniper / Trend Following / Wait & See), (4) Skenario Entry/TP1/TP2/SL/Leverage dengan R:R >= 1:2, dan (5) Invalidasi & Peringatan Risiko.'
+  );
+
+  return lines.join('\n');
+}
+
 export function QuantAnalystPanel({
   activeSymbol,
   activeCategory,
@@ -245,6 +354,14 @@ export function QuantAnalystPanel({
     message: string;
   } | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
+  const [copiedAiPrompt, setCopiedAiPrompt] = useState<boolean>(false);
+  const [liveQuote, setLiveQuote] = useState<{
+    symbol: string;
+    price: number;
+    change24hPct: number | null;
+    volume24hUsd: number | null;
+    source: string;
+  } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
@@ -319,14 +436,96 @@ export function QuantAnalystPanel({
       .slice(0, 24);
   }, [tickers, selectedCategory, coinSearch]);
 
+  const normalizedSelectedSymbol = useMemo(() => {
+    const clean = selectedSymbol.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!clean) return '';
+    return clean.endsWith('USDT') || clean.endsWith('USD') || clean.endsWith('USDC')
+      ? clean
+      : `${clean}USDT`;
+  }, [selectedSymbol]);
+
+  // Keep coin input price continuously synced with live Binance/Bybit/CoinGecko public API
+  useEffect(() => {
+    const clean = normalizedSelectedSymbol;
+    if (clean.length < 4) return;
+    let cancelled = false;
+
+    const fetchQuote = async () => {
+      try {
+        const res = await fetch(
+          `/api/market/live-quote?symbol=${encodeURIComponent(clean)}&category=${selectedCategory}`
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!cancelled && data?.ok && Number(data.price) > 0) {
+          setLiveQuote({
+            symbol: String(data.symbol || clean),
+            price: Number(data.price),
+            change24hPct:
+              typeof data.change24hPct === 'number' && Number.isFinite(data.change24hPct)
+                ? data.change24hPct
+                : null,
+            volume24hUsd:
+              typeof data.volume24hUsd === 'number' && Number.isFinite(data.volume24hUsd)
+                ? data.volume24hUsd
+                : null,
+            source: String(data.source || 'Live Public API'),
+          });
+        }
+      } catch {
+        // silently fall back to websocket / ticker feed
+      }
+    };
+
+    const debounceTimer = window.setTimeout(() => {
+      void fetchQuote();
+    }, 220);
+    const intervalId = window.setInterval(() => {
+      void fetchQuote();
+    }, 12_000);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(debounceTimer);
+      window.clearInterval(intervalId);
+    };
+  }, [normalizedSelectedSymbol, selectedCategory]);
+
   const selectedLivePrice = useMemo(() => {
-    const direct = livePrices[`${selectedCategory}:${selectedSymbol}`];
+    const direct =
+      livePrices[`${selectedCategory}:${normalizedSelectedSymbol}`] ||
+      livePrices[`${selectedCategory}:${selectedSymbol}`];
     if (direct && direct > 0) return direct;
+    if (
+      liveQuote &&
+      (liveQuote.symbol === normalizedSelectedSymbol || liveQuote.symbol === selectedSymbol) &&
+      liveQuote.price > 0
+    ) {
+      return liveQuote.price;
+    }
     const found = tickers.find(
-      (t) => t.symbol === selectedSymbol && t.category === selectedCategory
+      (t) =>
+        (t.symbol === normalizedSelectedSymbol || t.symbol === selectedSymbol) &&
+        t.category === selectedCategory
     );
     return found?.lastPrice || 0;
-  }, [livePrices, tickers, selectedCategory, selectedSymbol]);
+  }, [livePrices, liveQuote, tickers, selectedCategory, selectedSymbol, normalizedSelectedSymbol]);
+
+  const selectedChange24h = useMemo(() => {
+    if (
+      liveQuote &&
+      (liveQuote.symbol === normalizedSelectedSymbol || liveQuote.symbol === selectedSymbol) &&
+      typeof liveQuote.change24hPct === 'number'
+    ) {
+      return liveQuote.change24hPct;
+    }
+    const found = tickers.find(
+      (t) =>
+        (t.symbol === normalizedSelectedSymbol || t.symbol === selectedSymbol) &&
+        t.category === selectedCategory
+    );
+    return typeof found?.price24hPcnt === 'number' ? found.price24hPcnt : null;
+  }, [liveQuote, tickers, selectedCategory, selectedSymbol, normalizedSelectedSymbol]);
 
   const runAnalysis = useCallback(async () => {
     const cleanSymbol = selectedSymbol.trim().toUpperCase().replace(/[^A-Z0-9/-]/g, '');
@@ -348,8 +547,7 @@ export function QuantAnalystPanel({
           category: selectedCategory,
           userNotes: userNotes.trim(),
           clientPrice: selectedLivePrice,
-          chartImageBase64: attachedChart?.base64 || undefined,
-          chartImageMimeType: attachedChart?.mimeType || undefined,
+          hasChartImage: Boolean(attachedChart),
         }),
       });
       const data = await res.json().catch(() => null);
@@ -361,9 +559,20 @@ export function QuantAnalystPanel({
 
       const nextReport = data.report as QuantAnalystReport;
       setCurrentReport(nextReport);
+      if (nextReport.currentPrice > 0) {
+        setLiveQuote({
+          symbol: nextReport.symbol,
+          price: nextReport.currentPrice,
+          change24hPct:
+            typeof nextReport.change24hPct === 'number' ? nextReport.change24hPct : null,
+          volume24hUsd:
+            typeof nextReport.volume24hUsd === 'number' ? nextReport.volume24hUsd : null,
+          source: nextReport.priceSource,
+        });
+      }
       setHistory((prev) => [nextReport, ...prev.filter((r) => r.id !== nextReport.id)].slice(0, MAX_HISTORY_ITEMS));
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Gagal terhubung ke mesin Analis AI.');
+      setErrorMsg(err?.message || 'Gagal menjalankan analisis kuantitatif pasar.');
     } finally {
       setLoading(false);
     }
@@ -398,6 +607,17 @@ export function QuantAnalystPanel({
     }
   }, [currentReport]);
 
+  const handleCopyAiPrompt = useCallback(async () => {
+    if (!currentReport) return;
+    try {
+      await navigator.clipboard.writeText(buildAiPromptExport(currentReport));
+      setCopiedAiPrompt(true);
+      setTimeout(() => setCopiedAiPrompt(false), 2200);
+    } catch {
+      // clipboard fallback ignored silently
+    }
+  }, [currentReport]);
+
   return (
     <section
       id="analis-ai"
@@ -412,14 +632,16 @@ export function QuantAnalystPanel({
               Analis Kuantitatif &amp; Strategi Bot AI
             </h1>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--text-secondary)]">
-              <span>Riset Berita Makro Real-Time (24–72 Jam)</span>
+              <span>Data Pasar Live (Binance / Bybit / CoinGecko)</span>
               <span aria-hidden="true">·</span>
-              <span>Baca Gambar Chart</span>
+              <span>Indikator EMA, RSI &amp; ATR Lokal</span>
               <span aria-hidden="true">·</span>
-              <span>Disiplin Risk-to-Reward Minimal 1:2</span>
+              <span>RSS Berita Global 24–72 Jam</span>
+              <span aria-hidden="true">·</span>
+              <span>Tanpa API Key</span>
             </div>
             <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] leading-relaxed pt-1">
-              Pilih koin dari pasar live atau unggah / tempel tangkapan layar chart (<kbd className="font-mono-num text-[11px] text-[var(--text-primary)]">Ctrl+V</kbd>). Sistem memadukan berita global terkini dengan struktur harga untuk menentukan jenis bot paling aman dan menerapkannya ke Bot Modal dalam 1 klik.
+              Pilih koin dari pasar live (opsional simpan gambar chart di pratinjau lewat unggah atau <kbd className="font-mono-num text-[11px] text-[var(--text-primary)]">Ctrl+V</kbd>). Mesin kuantitatif menghitung EMA 20/50, RSI 14, ATR 14, Swing S/R, dan sentimen RSS berita secara otomatis untuk memilih strategi bot paling aman (R:R minimal 1:2).
             </p>
           </div>
 
@@ -488,11 +710,25 @@ export function QuantAnalystPanel({
                     setShowCoinList(true);
                   }}
                   placeholder="Cari koin (misal BTCUSDT, SOL, ETH)..."
-                  className="w-full pl-9 pr-24 py-2.5 min-h-[44px] rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] text-sm font-mono-num font-semibold text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
+                  className="w-full pl-9 pr-36 py-2.5 min-h-[44px] rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] text-sm font-mono-num font-semibold text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
                 />
                 {selectedLivePrice > 0 && !showCoinList && (
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-mono-num text-[var(--text-secondary)] pointer-events-none">
-                    ${formatPrice(selectedLivePrice)}
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5 text-xs font-mono-num pointer-events-none">
+                    <span className="text-[var(--text-primary)] font-semibold">
+                      ${formatPrice(selectedLivePrice)}
+                    </span>
+                    {selectedChange24h !== null && (
+                      <span
+                        className={
+                          selectedChange24h >= 0
+                            ? 'text-[var(--bull-color)] text-[11px]'
+                            : 'text-[var(--bear-color)] text-[11px]'
+                        }
+                      >
+                        {selectedChange24h >= 0 ? '+' : ''}
+                        {selectedChange24h.toFixed(1)}%
+                      </span>
+                    )}
                   </span>
                 )}
               </div>
@@ -583,7 +819,7 @@ export function QuantAnalystPanel({
                   Gambar Chart (Opsional)
                 </span>
                 <span className="text-[11px] text-[var(--text-muted)]">
-                  Prioritas pembacaan struktur
+                  Tersimpan di pratinjau
                 </span>
               </div>
 
@@ -649,7 +885,7 @@ export function QuantAnalystPanel({
                     Klik unggah, seret gambar, atau tekan Ctrl+V
                   </div>
                   <div className="text-[11px] text-[var(--text-muted)]">
-                    PNG / JPG / WebP · Struktur chart diprioritaskan saat analisis
+                    PNG / JPG / WebP · Referensi visual chart saat evaluasi &amp; ekspor AI
                   </div>
                 </button>
               )}
@@ -687,7 +923,7 @@ export function QuantAnalystPanel({
               {loading ? (
                 <>
                   <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>Mencari Berita Global &amp; Menganalisis...</span>
+                  <span>Mengambil Harga Live &amp; RSS Berita...</span>
                 </>
               ) : (
                 <>
@@ -843,6 +1079,19 @@ export function QuantAnalystPanel({
                         ${formatPrice(currentReport.currentPrice)}
                       </span>
                     )}
+                    {typeof currentReport.change24hPct === 'number' &&
+                      Number.isFinite(currentReport.change24hPct) && (
+                        <span
+                          className={`font-mono-num text-xs font-semibold ${
+                            currentReport.change24hPct >= 0
+                              ? 'text-[var(--bull-color)]'
+                              : 'text-[var(--bear-color)]'
+                          }`}
+                        >
+                          {currentReport.change24hPct >= 0 ? '+' : ''}
+                          {currentReport.change24hPct.toFixed(2)}% (24j)
+                        </span>
+                      )}
                     <span
                       className={`text-xs font-semibold inline-flex items-center gap-1 ${
                         currentReport.sentiment === 'BULLISH'
@@ -864,6 +1113,15 @@ export function QuantAnalystPanel({
                     <span>{MARKET_CONDITION_LABELS[currentReport.marketCondition]}</span>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono-num">R:R {currentReport.riskRewardLabel}</span>
+                    {typeof currentReport.volume24hUsd === 'number' &&
+                      currentReport.volume24hUsd > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono-num">
+                            Vol 24j {formatCompactUsd(currentReport.volume24hUsd)}
+                          </span>
+                        </>
+                      )}
                     <span aria-hidden="true">·</span>
                     <span>{currentReport.priceSource}</span>
                     <span aria-hidden="true">·</span>
@@ -873,9 +1131,16 @@ export function QuantAnalystPanel({
                     </span>
                   </div>
 
+                  {currentReport.userFocusNote && (
+                    <p className="text-xs text-[var(--text-secondary)] pt-1">
+                      <strong className="text-[var(--text-primary)]">Filter Fokus User:</strong>{' '}
+                      {currentReport.userFocusNote}
+                    </p>
+                  )}
+
                   {currentReport.hasChartImage && currentReport.chartPriorityNote && (
-                    <p className="text-xs text-[var(--accent-primary)] pt-1">
-                      Pembacaan Chart Unggahan: {currentReport.chartPriorityNote}
+                    <p className="text-xs text-[var(--accent-primary)] pt-0.5">
+                      Referensi Gambar Chart: {currentReport.chartPriorityNote}
                     </p>
                   )}
                 </div>
@@ -995,29 +1260,94 @@ export function QuantAnalystPanel({
                     <table className="w-full text-left text-xs border-collapse">
                       <thead>
                         <tr className="bg-[var(--bg-surface-elevated)] text-[var(--text-muted)] border-b border-[var(--border-subtle)]">
-                          <th className="py-2.5 px-3 font-semibold">Timeframe</th>
-                          <th className="py-2.5 px-3 font-semibold text-right">Support Terdekat</th>
-                          <th className="py-2.5 px-3 font-semibold text-right">Resistance Terdekat</th>
+                          <th className="py-2.5 px-3 font-semibold">TF</th>
+                          <th className="py-2.5 px-3 font-semibold">EMA 20 / 50</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">RSI 14</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">ATR 14</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">Support</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">Resistance</th>
                           <th className="py-2.5 px-3 font-semibold">Catatan Struktur</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[var(--border-subtle)]">
-                        {currentReport.keyLevels.map((lvl) => (
-                          <tr key={lvl.timeframe} className="hover:bg-[var(--bg-surface-elevated)]/60">
-                            <td className="py-2.5 px-3 font-mono-num font-semibold text-[var(--text-primary)] whitespace-nowrap">
-                              {lvl.timeframe}
-                            </td>
-                            <td className="py-2.5 px-3 font-mono-num text-right text-[var(--bull-color)] whitespace-nowrap">
-                              {lvl.support ? `$${formatPrice(lvl.support)}` : '—'}
-                            </td>
-                            <td className="py-2.5 px-3 font-mono-num text-right text-[var(--bear-color)] whitespace-nowrap">
-                              {lvl.resistance ? `$${formatPrice(lvl.resistance)}` : '—'}
-                            </td>
-                            <td className="py-2.5 px-3 text-[var(--text-secondary)]">
-                              {lvl.note}
-                            </td>
-                          </tr>
-                        ))}
+                        {currentReport.keyLevels.map((lvl) => {
+                          const rsiColor =
+                            typeof lvl.rsi14 === 'number'
+                              ? lvl.rsi14 >= 70
+                                ? 'text-[var(--bear-color)]'
+                                : lvl.rsi14 <= 30
+                                  ? 'text-[var(--bull-color)]'
+                                  : 'text-[var(--text-primary)]'
+                              : 'text-[var(--text-muted)]';
+                          const trendColor =
+                            lvl.trend === 'UPTREND'
+                              ? 'text-[var(--bull-color)]'
+                              : lvl.trend === 'DOWNTREND'
+                                ? 'text-[var(--bear-color)]'
+                                : 'text-[var(--text-secondary)]';
+                          const trendLabel =
+                            lvl.trend === 'UPTREND'
+                              ? 'Uptrend'
+                              : lvl.trend === 'DOWNTREND'
+                                ? 'Downtrend'
+                                : lvl.trend === 'SIDEWAYS'
+                                  ? 'Sideways'
+                                  : '';
+                          return (
+                            <tr key={lvl.timeframe} className="hover:bg-[var(--bg-surface-elevated)]/60">
+                              <td className="py-2.5 px-3 font-mono-num font-semibold text-[var(--text-primary)] whitespace-nowrap">
+                                {lvl.timeframe}
+                              </td>
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                {trendLabel ? (
+                                  <div className="space-y-0.5">
+                                    <div className={`font-semibold text-[11px] ${trendColor}`}>
+                                      {trendLabel}
+                                    </div>
+                                    {typeof lvl.ema20 === 'number' &&
+                                      lvl.ema20 > 0 &&
+                                      typeof lvl.ema50 === 'number' &&
+                                      lvl.ema50 > 0 && (
+                                        <div className="font-mono-num text-[10px] text-[var(--text-muted)]">
+                                          {formatPrice(lvl.ema20)} / {formatPrice(lvl.ema50)}
+                                        </div>
+                                      )}
+                                  </div>
+                                ) : (
+                                  <span className="text-[var(--text-muted)]">—</span>
+                                )}
+                              </td>
+                              <td
+                                className={`py-2.5 px-3 font-mono-num text-right whitespace-nowrap font-medium ${rsiColor}`}
+                              >
+                                {typeof lvl.rsi14 === 'number' ? lvl.rsi14.toFixed(1) : '—'}
+                              </td>
+                              <td className="py-2.5 px-3 font-mono-num text-right text-[var(--text-secondary)] whitespace-nowrap">
+                                {typeof lvl.atr14 === 'number' && lvl.atr14 > 0 ? (
+                                  <span>
+                                    ${formatPrice(lvl.atr14)}
+                                    {typeof lvl.atrPct === 'number' && (
+                                      <span className="text-[10px] text-[var(--text-muted)] ml-1">
+                                        ({lvl.atrPct.toFixed(2)}%)
+                                      </span>
+                                    )}
+                                  </span>
+                                ) : (
+                                  '—'
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 font-mono-num text-right text-[var(--bull-color)] whitespace-nowrap">
+                                {lvl.support ? `$${formatPrice(lvl.support)}` : '—'}
+                              </td>
+                              <td className="py-2.5 px-3 font-mono-num text-right text-[var(--bear-color)] whitespace-nowrap">
+                                {lvl.resistance ? `$${formatPrice(lvl.resistance)}` : '—'}
+                              </td>
+                              <td className="py-2.5 px-3 text-[var(--text-secondary)] min-w-[180px]">
+                                {lvl.note}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -1260,6 +1590,35 @@ export function QuantAnalystPanel({
                     </ul>
                   </div>
                 </div>
+              </div>
+
+              {/* OPTIONAL SECONDARY ACTION: COPY STRUCTURED AI PROMPT */}
+              <div className="p-4 sm:p-5 bg-[var(--bg-surface-elevated)]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="text-xs font-semibold text-[var(--text-primary)]">
+                    Ingin opini kedua dari AI eksternal tanpa pasang API Key?
+                  </div>
+                  <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                    Salin seluruh data harga live, indikator EMA/RSI/ATR, Swing S/R, dan headline RSS berita menjadi prompt siap tempel ke Gemini atau ChatGPT.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCopyAiPrompt}
+                  className="px-4 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/60 hover:text-[var(--accent-primary)] inline-flex items-center justify-center gap-2 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                >
+                  {copiedAiPrompt ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-[var(--bull-color)]" />
+                      <span>Prompt Tersalin (Siap Paste)</span>
+                    </>
+                  ) : (
+                    <>
+                      <ClipboardCopy className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                      <span>Salin Data Analisis untuk AI</span>
+                    </>
+                  )}
+                </button>
               </div>
             </article>
           )}
