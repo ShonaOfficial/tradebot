@@ -497,21 +497,39 @@ export function GoogleD1AuthMenu({
                 <span className="px-2 py-0.5 rounded bg-[var(--bg-pill)]">GOOGLE_CLIENT_ID</span>
                 <span className="px-2 py-0.5 rounded bg-[var(--bg-pill)]">GOOGLE_CLIENT_SECRET</span>
               </div>
-              <a
-                href="https://console.cloud.google.com/apis/credentials"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-[var(--accent-primary)] hover:underline font-medium"
-              >
-                Buka Google Cloud Credentials <ExternalLink className="w-3 h-3" />
-              </a>
+              <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                <a
+                  href="https://console.cloud.google.com/apis/credentials/oauthclient"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[var(--accent-primary)] hover:underline font-medium"
+                >
+                  Buat Client ID &amp; Secret <ExternalLink className="w-3 h-3" />
+                </a>
+                <a
+                  href="https://console.cloud.google.com/apis/credentials"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline"
+                >
+                  Daftar Credentials <ExternalLink className="w-3 h-3" />
+                </a>
+                <a
+                  href="https://console.cloud.google.com/apis/credentials/consent"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline"
+                >
+                  OAuth Consent Screen <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
             </div>
 
-            {/* Step 2: Cloudflare D1 SQL Free Tier */}
+            {/* Step 2: Cloudflare D1 SQL Free Tier & Workers Secrets */}
             <div className="theme-elevated rounded-xl p-3.5 space-y-2.5 text-xs">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-[var(--text-primary)]">
-                  2. Cloudflare D1 SQL Gratis (5 GB · 5 Juta Baca/Hari)
+                  2. Cloudflare D1 SQL Gratis &amp; Secrets Worker
                 </span>
                 <span
                   className={`font-semibold ${
@@ -522,12 +540,47 @@ export function GoogleD1AuthMenu({
                 </span>
               </div>
               <p className="text-[var(--text-secondary)] leading-relaxed">
-                Buat database D1 di Cloudflare Dashboard (Storage &amp; Databases &gt; D1) dan API Token dengan izin <strong className="text-[var(--text-primary)]">D1:Edit</strong>, lalu isi di <strong className="text-[var(--text-primary)]">Settings &gt; Secrets</strong>:
+                Buat database D1 di Cloudflare Dashboard (Storage &amp; Databases &gt; D1) dan API Token dengan izin <strong className="text-[var(--text-primary)]">D1:Edit</strong>, lalu simpan semua variabel di <strong className="text-[var(--text-primary)]">Cloudflare Workers &gt; Settings &gt; Variables and Secrets</strong> (atau <strong className="text-[var(--text-primary)]">Settings &gt; Secrets</strong>):
               </p>
               <div className="flex flex-wrap gap-1.5 font-mono text-[11px] text-[var(--text-secondary)]">
                 <span className="px-2 py-0.5 rounded bg-[var(--bg-pill)]">CLOUDFLARE_ACCOUNT_ID</span>
                 <span className="px-2 py-0.5 rounded bg-[var(--bg-pill)]">CLOUDFLARE_D1_DATABASE_ID</span>
                 <span className="px-2 py-0.5 rounded bg-[var(--bg-pill)]">CLOUDFLARE_API_TOKEN</span>
+                <span className="px-2 py-0.5 rounded bg-[var(--bg-pill)]">GEMINI_API_KEY</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                <a
+                  href="https://dash.cloudflare.com/?to=/:account/workers-and-pages"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[var(--accent-primary)] hover:underline font-medium"
+                >
+                  Atur Secrets di Cloudflare Workers <ExternalLink className="w-3 h-3" />
+                </a>
+                <a
+                  href="https://dash.cloudflare.com/?to=/:account/workers/d1"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline"
+                >
+                  Buka Cloudflare D1 SQL <ExternalLink className="w-3 h-3" />
+                </a>
+                <a
+                  href="https://dash.cloudflare.com/profile/api-tokens"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline"
+                >
+                  Buat API Token Cloudflare <ExternalLink className="w-3 h-3" />
+                </a>
+                <a
+                  href="https://aistudio.google.com/apikey"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline"
+                >
+                  Ambil GEMINI_API_KEY <ExternalLink className="w-3 h-3" />
+                </a>
               </div>
               <p className="text-[11px] text-[var(--text-muted)]">
                 Tabel SQL (<code className="font-mono">users</code>, <code className="font-mono">user_trading_state</code>, <code className="font-mono">trade_journal_records</code>) dibuat otomatis saat sinkronisasi pertama.
