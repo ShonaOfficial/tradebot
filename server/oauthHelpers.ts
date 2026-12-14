@@ -272,7 +272,7 @@ export function renderOAuthCallbackHtml(success: boolean, errorMessage?: string)
 
   return `<!doctype html>
 <html lang="id">
-  <head><meta charset="utf-8" /><title>Login Google — Bybit Pulse</title></head>
+  <head><meta charset="utf-8" /><title>Login Google — TradeBOT</title></head>
   <body style="font-family:system-ui,sans-serif;background:#070a0f;color:#f1f5f9;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center;">
     <script>
       (function () {

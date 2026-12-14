@@ -528,7 +528,7 @@ export default function App() {
       } | null;
 
       if (!res.ok || !data?.ok) {
-        throw new Error(data?.error || 'Gagal menyimpan ke Cloudflare D1.');
+        throw new Error(data?.error || 'Gagal menyimpan ke Cloud Database.');
       }
 
       lastSyncedDigestRef.current = digest;
@@ -543,7 +543,7 @@ export default function App() {
       }
     } catch (err) {
       setSyncState('error');
-      setSyncError(err instanceof Error ? err.message : 'Gagal sinkronisasi D1.');
+      setSyncError(err instanceof Error ? err.message : 'Gagal sinkronisasi Cloud.');
     }
   }, []);
 
@@ -561,7 +561,7 @@ export default function App() {
         } | null;
 
         if (!res.ok || !data?.ok) {
-          throw new Error(data?.error || 'Gagal memuat data dari Cloudflare D1.');
+          throw new Error(data?.error || 'Gagal memuat data dari Cloud Database.');
         }
 
         setSyncBackend(data.backend || null);
@@ -590,7 +590,7 @@ export default function App() {
       } catch (err) {
         hasInitialCloudSyncRef.current = true;
         setSyncState('error');
-        setSyncError(err instanceof Error ? err.message : 'Gagal menarik data D1.');
+        setSyncError(err instanceof Error ? err.message : 'Gagal menarik data Cloud.');
       }
     },
     [applyCloudTradingState, pushStateToCloudD1]
@@ -1196,7 +1196,7 @@ export default function App() {
         setRecentAlertBanner(triggeredText);
         if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
           try {
-            new Notification('Bybit Pulse — Alert Harga', { body: triggeredText });
+            new Notification('TradeBOT — Alert Harga', { body: triggeredText });
           } catch {
             // ignore notification errors
           }
@@ -2426,7 +2426,7 @@ export default function App() {
               <TrendingUp className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.5} />
             </span>
             <span className="font-display font-extrabold text-[15px] sm:text-lg tracking-tight text-[var(--text-primary)]">
-              Bybit <span className="text-[var(--accent-primary)]">Pulse</span>
+              Trade<span className="text-[var(--accent-primary)]">BOT</span>
             </span>
           </a>
 
@@ -2766,10 +2766,10 @@ export default function App() {
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
               <span className="font-display font-bold text-sm text-[var(--text-primary)]">
-                Bybit <span className="text-[var(--accent-primary)]">Pulse</span>
+                Trade<span className="text-[var(--accent-primary)]">BOT</span>
               </span>
               <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
-              <span>Data Publik Real-Time Multi-Exchange tanpa login API pribadi</span>
+              <span>Terminal Trading AI Real-Time Multi-Exchange &amp; Manajemen Risiko</span>
             </div>
 
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[var(--text-secondary)]">
@@ -2801,7 +2801,7 @@ export default function App() {
             <span>
               Analisis AI, pemindai arbitrase, dan backtest bersifat edukatif serta alat bantu manajemen risiko — bukan saran finansial.
             </span>
-            <span className="shrink-0">© {new Date().getFullYear()} Bybit Pulse</span>
+            <span className="shrink-0">© {new Date().getFullYear()} TradeBOT</span>
           </div>
         </div>
       </footer>

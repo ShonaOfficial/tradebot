@@ -622,7 +622,7 @@ export function createApiApp(): express.Express {
       console.error('Failed to load state from Cloudflare D1:', err);
       res.status(500).json({
         ok: false,
-        error: 'Gagal memuat data sinkronisasi dari Cloudflare D1.',
+        error: 'Gagal memuat data sinkronisasi dari Cloud Database.',
       });
     }
   });
@@ -657,7 +657,7 @@ export function createApiApp(): express.Express {
       console.error('Failed to save state to Cloudflare D1:', err);
       res.status(500).json({
         ok: false,
-        error: 'Gagal menyimpan data sinkronisasi ke Cloudflare D1.',
+        error: 'Gagal menyimpan data sinkronisasi ke Cloud Database.',
       });
     }
   });
