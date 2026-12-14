@@ -394,3 +394,59 @@ export interface BacktestResult {
   equityCurve: { time: number; equity: number }[];
   trades: BacktestTrade[];
 }
+
+export interface CapitalBotPosition {
+  id: string;
+  symbol: string;
+  category: 'linear';
+  interval: BybitInterval;
+  side: 'LONG' | 'SHORT';
+  leverage: number;
+  marginUsdt: number;
+  quantity: number;
+  entryPrice: number;
+  stopLoss: number;
+  initialStopLoss: number;
+  takeProfit1: number;
+  takeProfit2: number;
+  takeProfit3: number;
+  liqPrice: number;
+  executionRole: 'MAKER' | 'TAKER';
+  makerFeeRate: number;
+  takerFeeRate: number;
+  openFeeUsdt: number;
+  closeFeeUsdt?: number;
+  totalFeeUsdt?: number;
+  grossPnlUsdt?: number;
+  realizedPnlUsdt?: number;
+  status: 'PENDING' | 'OPEN' | 'TP_HIT' | 'SL_HIT' | 'LIQUIDATED' | 'CLOSED';
+  breakevenLocked?: boolean;
+  tp1Reached?: boolean;
+  confidence: number;
+  setupName: string;
+  botReason: string;
+  leverageReason: string;
+  createdAt: number;
+  filledAt?: number;
+  closedAt?: number;
+  closedPrice?: number;
+}
+
+export interface CapitalBotLogEntry {
+  id: string;
+  time: number;
+  kind: 'INFO' | 'ENTRY' | 'PROFIT' | 'LOSS' | 'PROTECT';
+  message: string;
+}
+
+export interface CapitalBotState {
+  running: boolean;
+  initialCapitalUsdt: number;
+  cashBalanceUsdt: number;
+  startedAt: number | null;
+  lastScanAt: number | null;
+  totalScans: number;
+  positions: CapitalBotPosition[];
+  logs: CapitalBotLogEntry[];
+}
+

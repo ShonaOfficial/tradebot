@@ -4,6 +4,7 @@ import {
   BarChart3,
   BellRing,
   BookOpen,
+  Bot,
   Compass,
   SlidersHorizontal,
   Sparkles,
@@ -15,6 +16,7 @@ import { AIStrategyPanel } from './components/AIStrategyPanel';
 import { ArbitragePanel } from './components/ArbitragePanel';
 import { BacktestPanel } from './components/BacktestPanel';
 import { CandlestickChart } from './components/CandlestickChart';
+import { CapitalBotPanel } from './components/CapitalBotPanel';
 import { MarketPairBar } from './components/MarketPairBar';
 import { MarketScreenerPanel } from './components/MarketScreenerPanel';
 import { OrderbookAndTrades } from './components/OrderbookAndTrades';
@@ -28,6 +30,7 @@ import {
   type CloudSyncState,
 } from './components/GoogleD1AuthMenu';
 import { useBybitMarket } from './hooks/useBybitMarket';
+import { useCapitalBot } from './hooks/useCapitalBot';
 import type {
   AIStrategyRecommendation,
   AITakeProfitTarget,
@@ -152,9 +155,11 @@ export default function App() {
     price: number;
     seq: number;
   } | null>(null);
-  const [mobileTab, setMobileTab] = useState<'chart' | 'ai_risk' | 'arbitrase' | 'market' | 'journal'>('chart');
+  const [mobileTab, setMobileTab] = useState<
+    'chart' | 'bot_modal' | 'ai_risk' | 'arbitrase' | 'market' | 'journal'
+  >('chart');
   const [activeDesktopNav, setActiveDesktopNav] = useState<
-    'grafik' | 'arbitrase' | 'screener-pasar' | 'manajemen-risiko' | 'backtest-jurnal'
+    'grafik' | 'bot-modal' | 'arbitrase' | 'screener-pasar' | 'manajemen-risiko' | 'backtest-jurnal'
   >('grafik');
 
   const [watchlistKeys, setWatchlistKeys] = useState<string[]>(() => {
@@ -1157,6 +1162,28 @@ export default function App() {
     }
     return map;
   }, [tickers, optionTickers, symbol, category, currentPrice, activeTicker]);
+
+  // Dedicated 1-Click Autonomous Futures Capital Bot (runs seamlessly across tabs)
+  const {
+    botState: capitalBotState,
+    metrics: capitalBotMetrics,
+    scanning: capitalBotScanning,
+    startBotWithCapital,
+    stopBot: stopCapitalBot,
+    runManualScan: runCapitalBotScan,
+    closePositionManually: closeCapitalBotPosition,
+    resetBotWallet: resetCapitalBotWallet,
+  } = useCapitalBot({
+    tickers,
+    livePricesMap,
+    soundEnabled,
+    onNotify: setRecentAlertBanner,
+  });
+
+  const futuresTickersCount = useMemo(
+    () => tickers.filter((t) => t.category === 'linear' && t.lastPrice > 0).length,
+    [tickers]
+  );
 
   // Monitor price alerts against live WebSocket prices (pure state computation outside setters to avoid nested setState loops)
   useEffect(() => {
@@ -2438,6 +2465,7 @@ export default function App() {
             {(
               [
                 { id: 'grafik', label: 'Grafik & AI' },
+                { id: 'bot-modal', label: 'Bot Modal' },
                 { id: 'arbitrase', label: 'Arbitrase' },
                 { id: 'screener-pasar', label: 'Screener Pasar' },
                 { id: 'manajemen-risiko', label: 'Risiko & Alert' },
@@ -2445,18 +2473,53 @@ export default function App() {
               ] as const
             ).map((navItem) => {
               const active = activeDesktopNav === navItem.id;
+              const isBotMenu = navItem.id === 'bot-modal';
               return (
                 <a
                   key={navItem.id}
                   href={`#${navItem.id}`}
-                  onClick={() => setActiveDesktopNav(navItem.id)}
-                  className={`relative px-2.5 xl:px-3 py-2 text-[13px] xl:text-sm transition-colors whitespace-nowrap shrink-0 ${
+                  onClick={(e) => {
+                    if (isBotMenu) {
+                      e.preventDefault();
+                      setActiveDesktopNav('bot-modal');
+                      setMobileTab('bot_modal');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                      return;
+                    }
+                    const wasInBotModal = activeDesktopNav === 'bot-modal';
+                    setActiveDesktopNav(navItem.id);
+                    if (mobileTab === 'bot_modal') {
+                      setMobileTab('chart');
+                    }
+                    if (wasInBotModal) {
+                      e.preventDefault();
+                      setTimeout(() => {
+                        if (navItem.id === 'grafik') {
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        } else {
+                          document
+                            .getElementById(navItem.id)
+                            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }
+                      }, 60);
+                    }
+                  }}
+                  className={`relative px-2.5 xl:px-3 py-2 text-[13px] xl:text-sm transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
                     active
                       ? 'font-semibold text-[var(--text-primary)]'
-                      : 'font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      : isBotMenu
+                        ? 'font-semibold text-[var(--accent-primary)] hover:text-[var(--text-primary)]'
+                        : 'font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  {navItem.label}
+                  {isBotMenu && <Bot className="w-3.5 h-3.5 shrink-0" />}
+                  <span>{navItem.label}</span>
+                  {isBotMenu && capitalBotState.running && (
+                    <span
+                      aria-label="Bot Modal Aktif"
+                      className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0"
+                    />
+                  )}
                   {active && (
                     <span
                       aria-hidden="true"
@@ -2468,8 +2531,33 @@ export default function App() {
             })}
           </nav>
 
-          {/* Right Controls: Gaya Tampilan + Login Google & D1 + Analisis AI CTA */}
+          {/* Right Controls: Gaya Tampilan + Tablet Bot Modal + Login Google + Analisis AI CTA */}
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (activeDesktopNav === 'bot-modal') {
+                  setActiveDesktopNav('grafik');
+                  setMobileTab('chart');
+                } else {
+                  setActiveDesktopNav('bot-modal');
+                  setMobileTab('bot_modal');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }
+              }}
+              className={`hidden md:inline-flex lg:hidden items-center gap-1.5 px-2.5 h-9 rounded-xl text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                activeDesktopNav === 'bot-modal'
+                  ? 'bg-[var(--accent-primary)]/15 border-[var(--accent-primary)]/40 text-[var(--accent-primary)]'
+                  : 'bg-[var(--bg-surface-alt)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/40'
+              }`}
+            >
+              <Bot className="w-3.5 h-3.5 shrink-0" />
+              <span>{activeDesktopNav === 'bot-modal' ? 'Ke Terminal' : 'Bot Modal'}</span>
+              {capitalBotState.running && (
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+              )}
+            </button>
+
             <ThemeSwitcher theme={uiTheme} onChange={setUiTheme} />
 
             <GoogleD1AuthMenu
@@ -2488,6 +2576,9 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
+                if (activeDesktopNav === 'bot-modal') {
+                  setActiveDesktopNav('grafik');
+                }
                 runAiAnalysis('MANUAL');
                 setMobileTab('ai_risk');
                 setTimeout(() => {
@@ -2532,8 +2623,43 @@ export default function App() {
           </div>
         )}
 
-        {/* Market Pair, Watchlist & Real-Time WebSocket Ticker Strip (Hidden on mobile Arbitrase tab for immediate scanner focus) */}
-        <div className={mobileTab === 'arbitrase' ? 'hidden md:block' : 'block'}>
+        {/* Dedicated Menu: Bot Modal Futures Otonom (1x Klik) */}
+        <div
+          className={
+            activeDesktopNav === 'bot-modal' || mobileTab === 'bot_modal'
+              ? activeDesktopNav === 'bot-modal' && mobileTab === 'bot_modal'
+                ? 'block'
+                : activeDesktopNav === 'bot-modal'
+                  ? 'hidden md:block'
+                  : 'block md:hidden'
+              : 'hidden'
+          }
+        >
+          <CapitalBotPanel
+            botState={capitalBotState}
+            metrics={capitalBotMetrics}
+            scanning={capitalBotScanning}
+            livePrices={livePricesMap}
+            futuresCount={futuresTickersCount}
+            timezone={timezone}
+            onStartBot={startBotWithCapital}
+            onStopBot={stopCapitalBot}
+            onManualScan={runCapitalBotScan}
+            onClosePosition={closeCapitalBotPosition}
+            onResetWallet={resetCapitalBotWallet}
+            onInspectChart={(sym, cat) => {
+              handleSelectPair(sym, cat);
+              setActiveDesktopNav('grafik');
+              setMobileTab('chart');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </div>
+
+        {/* Standard Terminal Sections (Hidden on desktop when dedicated Bot Modal menu is open) */}
+        <div className={activeDesktopNav === 'bot-modal' ? 'md:hidden space-y-3.5 sm:space-y-4' : 'space-y-3.5 sm:space-y-4'}>
+        {/* Market Pair, Watchlist & Real-Time WebSocket Ticker Strip (Hidden on mobile Arbitrase / Bot Modal tabs) */}
+        <div className={mobileTab === 'arbitrase' || mobileTab === 'bot_modal' ? 'hidden md:block' : 'block'}>
           <MarketPairBar
             symbol={symbol}
             category={category}
@@ -2758,6 +2884,7 @@ export default function App() {
             onClearHistory={handleClearHistory}
           />
         </div>
+        </div>
       </main>
 
       {/* Clean Minimal Footer */}
@@ -2776,6 +2903,7 @@ export default function App() {
               {(
                 [
                   { id: 'grafik', tab: 'chart', label: 'Grafik' },
+                  { id: 'bot-modal', tab: 'bot_modal', label: 'Bot Modal' },
                   { id: 'arbitrase', tab: 'arbitrase', label: 'Arbitrase' },
                   { id: 'screener-pasar', tab: 'market', label: 'Screener' },
                   { id: 'manajemen-risiko', tab: 'ai_risk', label: 'Risiko' },
@@ -2785,7 +2913,11 @@ export default function App() {
                 <a
                   key={link.id}
                   href={`#${link.id}`}
-                  onClick={() => {
+                  onClick={(e) => {
+                    if (link.id === 'bot-modal') {
+                      e.preventDefault();
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }
                     setActiveDesktopNav(link.id);
                     setMobileTab(link.tab);
                   }}
@@ -2811,14 +2943,21 @@ export default function App() {
         aria-label="Navigasi Mobile"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 w-full bg-[var(--bg-surface)]/95 backdrop-blur-xl border-t border-[var(--border-subtle)] pb-safe shadow-[0_-8px_24px_rgba(0,0,0,0.22)]"
       >
-        <div className="grid grid-cols-5 h-[58px] px-1">
+        <div className="grid grid-cols-6 h-[58px] px-0.5">
           {(
             [
-              { id: 'chart', label: 'Grafik', icon: BarChart3, badge: 0 },
-              { id: 'ai_risk', label: 'AI & Risiko', icon: SlidersHorizontal, badge: 0 },
-              { id: 'arbitrase', label: 'Arbitrase', icon: ArrowLeftRight, badge: 0 },
-              { id: 'market', label: 'Pasar', icon: Compass, badge: 0 },
-              { id: 'journal', label: 'Jurnal', icon: BookOpen, badge: openPositionsCount },
+              { id: 'chart', label: 'Grafik', icon: BarChart3, badge: 0, activeDot: false },
+              {
+                id: 'bot_modal',
+                label: 'Bot Modal',
+                icon: Bot,
+                badge: capitalBotMetrics.activePositions.length,
+                activeDot: capitalBotState.running,
+              },
+              { id: 'ai_risk', label: 'AI & Risiko', icon: SlidersHorizontal, badge: 0, activeDot: false },
+              { id: 'arbitrase', label: 'Arbitrase', icon: ArrowLeftRight, badge: 0, activeDot: false },
+              { id: 'market', label: 'Pasar', icon: Compass, badge: 0, activeDot: false },
+              { id: 'journal', label: 'Jurnal', icon: BookOpen, badge: openPositionsCount, activeDot: false },
             ] as const
           ).map((item) => {
             const Icon = item.icon;
@@ -2829,6 +2968,11 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setMobileTab(item.id);
+                  if (item.id === 'bot_modal') {
+                    setActiveDesktopNav('bot-modal');
+                  } else if (activeDesktopNav === 'bot-modal') {
+                    setActiveDesktopNav('grafik');
+                  }
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 className={`relative flex flex-col items-center justify-center gap-1 min-w-0 transition-colors cursor-pointer ${
@@ -2840,18 +2984,20 @@ export default function App() {
                 {active && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-0 left-1/2 -translate-x-1/2 w-7 h-[2.5px] rounded-full bg-[var(--accent-primary)]"
+                    className="absolute top-0 left-1/2 -translate-x-1/2 w-6 h-[2.5px] rounded-full bg-[var(--accent-primary)]"
                   />
                 )}
                 <span className="relative">
-                  <Icon className="w-[18px] h-[18px]" strokeWidth={active ? 2.3 : 1.9} />
-                  {item.badge > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 min-w-[15px] h-[15px] px-1 rounded-full bg-[var(--accent-primary)] text-slate-950 text-[9px] font-bold flex items-center justify-center leading-none">
+                  <Icon className="w-[17px] h-[17px]" strokeWidth={active ? 2.3 : 1.9} />
+                  {item.badge > 0 ? (
+                    <span className="absolute -top-1.5 -right-2.5 min-w-[14px] h-[14px] px-1 rounded-full bg-[var(--accent-primary)] text-slate-950 text-[8.5px] font-bold flex items-center justify-center leading-none">
                       {item.badge > 9 ? '9+' : item.badge}
                     </span>
-                  )}
+                  ) : item.activeDot ? (
+                    <span className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-[var(--bull-color)]" />
+                  ) : null}
                 </span>
-                <span className="text-[10.5px] leading-none font-medium whitespace-nowrap truncate max-w-full px-0.5">
+                <span className="text-[9.5px] leading-none font-medium whitespace-nowrap truncate max-w-full px-0.5">
                   {item.label}
                 </span>
               </button>
