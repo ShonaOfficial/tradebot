@@ -1,0 +1,8 @@
+{
+  "name": "Bybit Pulse — AI Trading & Risk Terminal",
+  "description": "Terminal trading Bybit publik real-time dengan WebSocket, grafik candlestick interaktif, analisis strategi tren otomatis berbasis AI, rekomendasi TP/SL, dan kalkulator manajemen risiko tanpa login API pribadi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

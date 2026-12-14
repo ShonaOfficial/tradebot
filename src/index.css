@@ -1,0 +1,478 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ==========================================================================
+   SISTEM TEMA MULTI-STYLE: DARK NEON, NEUMORPHISM, & GLASSMORPHISM
+   ========================================================================== */
+:root {
+  --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --transition-speed: 0.32s;
+}
+
+/* 1. TEMA DARK NEON (Default Terinspirasi Tampilan Utama) */
+[data-theme="dark-neon"] {
+  --bg-app: #070a0f;
+  --bg-surface: #0d121b;
+  --bg-surface-elevated: #131a26;
+  --bg-pill: #17202e;
+  --bg-pill-hover: #1f2b3d;
+  --border-color: rgba(56, 189, 248, 0.14);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --accent-primary: #f59e0b;
+  --accent-primary-glow: rgba(245, 158, 11, 0.35);
+  --accent-secondary: #8b5cf6;
+  --bull-color: #00e676;
+  --bull-bg: rgba(0, 230, 118, 0.14);
+  --bear-color: #ff3b69;
+  --bear-bg: rgba(255, 59, 105, 0.14);
+  --card-shadow: 0 8px 32px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --pill-shadow: none;
+  --pill-inset: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  --backdrop-blur: none;
+  --grid-line: rgba(148, 163, 184, 0.08);
+  --crosshair-color: rgba(148, 163, 184, 0.45);
+}
+
+/* 2. TEMA NEUMORPHISM (Minimalis Cerah dengan Bayangan Lembut) */
+[data-theme="neumorphism"] {
+  --bg-app: #e6ebf1;
+  --bg-surface: #e6ebf1;
+  --bg-surface-elevated: #edf1f6;
+  --bg-pill: #e6ebf1;
+  --bg-pill-hover: #dfe5ed;
+  --border-color: rgba(255, 255, 255, 0.65);
+  --border-subtle: rgba(163, 177, 198, 0.35);
+  --text-primary: #1e293b;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --accent-primary: #e11d48;
+  --accent-primary-glow: rgba(225, 29, 72, 0.25);
+  --accent-secondary: #6366f1;
+  --bull-color: #059669;
+  --bull-bg: rgba(5, 150, 105, 0.12);
+  --bear-color: #e11d48;
+  --bear-bg: rgba(225, 29, 72, 0.12);
+  --card-shadow: 8px 8px 18px #c5cdd8, -8px -8px 18px #ffffff;
+  --pill-shadow: 4px 4px 9px #c5cdd8, -4px -4px 9px #ffffff;
+  --pill-inset: inset 3px 3px 7px #c5cdd8, inset -3px -3px 7px #ffffff;
+  --backdrop-blur: none;
+  --grid-line: rgba(100, 116, 139, 0.12);
+  --crosshair-color: rgba(30, 41, 59, 0.45);
+}
+
+/* 3. TEMA GLASSMORPHISM (Latar Blur dengan Nuansa Pastel) */
+[data-theme="glassmorphism"] {
+  --bg-app: #eef2ff;
+  --bg-surface: rgba(255, 255, 255, 0.58);
+  --bg-surface-elevated: rgba(255, 255, 255, 0.78);
+  --bg-pill: rgba(255, 255, 255, 0.65);
+  --bg-pill-hover: rgba(255, 255, 255, 0.92);
+  --border-color: rgba(255, 255, 255, 0.85);
+  --border-subtle: rgba(148, 163, 184, 0.22);
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+  --accent-primary: #7c3aed;
+  --accent-primary-glow: rgba(124, 58, 237, 0.28);
+  --accent-secondary: #ec4899;
+  --bull-color: #059669;
+  --bull-bg: rgba(16, 185, 129, 0.16);
+  --bear-color: #e11d48;
+  --bear-bg: rgba(244, 63, 94, 0.16);
+  --card-shadow: 0 10px 30px rgba(99, 102, 241, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --pill-shadow: 0 4px 12px rgba(99, 102, 241, 0.06);
+  --pill-inset: inset 0 1px 3px rgba(99, 102, 241, 0.12);
+  --backdrop-blur: blur(18px) saturate(160%);
+  --grid-line: rgba(99, 102, 241, 0.1);
+  --crosshair-color: rgba(79, 70, 229, 0.45);
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+    transition:
+      background-color var(--transition-speed) ease,
+      border-color var(--transition-speed) ease,
+      box-shadow var(--transition-speed) ease,
+      color var(--transition-speed) ease;
+  }
+
+  html {
+    overflow-x: clip;
+    max-width: 100%;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bg-app);
+    color: var(--text-primary);
+    letter-spacing: 0.01em;
+    overflow-x: clip;
+    max-width: 100%;
+    min-height: 100vh;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono,
+  .font-mono-num,
+  .tabular-nums {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+
+  select option {
+    background-color: var(--bg-surface-elevated);
+    color: var(--text-primary);
+  }
+}
+
+/* Background Pastel Blobs khusus Glassmorphism */
+.glass-blobs {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.45s ease;
+  overflow: hidden;
+}
+
+[data-theme="glassmorphism"] .glass-blobs {
+  opacity: 1;
+}
+
+.blob {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(72px);
+  opacity: 0.55;
+  animation: floatBlob 18s infinite alternate ease-in-out;
+}
+
+@keyframes floatBlob {
+  0% {
+    transform: translate(0, 0) scale(1);
+  }
+  100% {
+    transform: translate(35px, -25px) scale(1.08);
+  }
+}
+
+/* Komponen Kartu & Pill yang Beradaptasi dengan Tema */
+.theme-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--card-shadow);
+  backdrop-filter: var(--backdrop-blur);
+  -webkit-backdrop-filter: var(--backdrop-blur);
+}
+
+[data-theme="glassmorphism"] .pair-drawer-surface {
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+}
+
+.theme-elevated {
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.theme-pill {
+  background: var(--bg-pill);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--pill-shadow);
+  color: var(--text-primary);
+}
+
+.theme-pill:hover {
+  background: var(--bg-pill-hover);
+}
+
+/* Dropdown Gaya Tampilan — Mengikuti Tema Aktif (Dark Neon, Neumorphism, Glassmorphism) */
+.style-popover {
+  border-radius: 22px;
+  padding: 18px;
+  background: #0d121b;
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--card-shadow);
+  transform-origin: top center;
+  transition:
+    opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 0.2s,
+    background-color var(--transition-speed) ease,
+    border-color var(--transition-speed) ease,
+    box-shadow var(--transition-speed) ease;
+}
+
+@media (min-width: 640px) {
+  .style-popover {
+    padding: 20px;
+    transform-origin: top right;
+  }
+}
+
+[data-theme="dark-neon"] .style-popover {
+  background: #0d121b;
+  border-color: rgba(56, 189, 248, 0.24);
+  box-shadow:
+    0 24px 54px -12px rgba(0, 0, 0, 0.9),
+    0 0 0 1px rgba(255, 255, 255, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+[data-theme="neumorphism"] .style-popover {
+  background: #e6ebf1;
+  border-color: rgba(255, 255, 255, 0.85);
+  box-shadow:
+    12px 12px 28px #bec7d3,
+    -12px -12px 28px #ffffff;
+}
+
+[data-theme="glassmorphism"] .style-popover {
+  background: #f5f7ff;
+  border-color: rgba(124, 58, 237, 0.22);
+  box-shadow:
+    0 24px 48px -12px rgba(99, 102, 241, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.style-popover.hidden-popover {
+  opacity: 0;
+  transform: translateY(-8px) scale(0.96);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.style-popover.visible-popover {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  visibility: visible;
+  pointer-events: auto;
+}
+
+/* Tombol Pemicu Tema di Header */
+.theme-trigger-btn {
+  border-radius: 13px;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-theme="dark-neon"] .theme-trigger-btn.is-open {
+  border-color: rgba(255, 255, 255, 0.26);
+  background: #1a2333;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.14);
+}
+
+[data-theme="neumorphism"] .theme-trigger-btn.is-open {
+  box-shadow: var(--pill-inset);
+  border-color: rgba(225, 29, 72, 0.25);
+}
+
+[data-theme="glassmorphism"] .theme-trigger-btn.is-open {
+  background: rgba(255, 255, 255, 0.95);
+  border-color: rgba(99, 102, 241, 0.35);
+  box-shadow: 0 6px 20px rgba(99, 102, 241, 0.14);
+}
+
+.theme-trigger-chevron {
+  transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.theme-trigger-btn.is-open .theme-trigger-chevron {
+  transform: rotate(180deg);
+}
+
+/* Kartu Opsi Tema di Dalam Popover */
+.theme-option-card {
+  padding: 13px 15px;
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.theme-option-card:not(.is-selected):hover {
+  background: var(--bg-pill-hover);
+  transform: translateY(-1px);
+}
+
+.theme-option-card.is-selected {
+  background: var(--bg-surface-elevated);
+  border-color: var(--accent-primary);
+}
+
+[data-theme="dark-neon"] .theme-option-card.is-selected {
+  background: rgba(245, 158, 11, 0.1);
+  border-color: rgba(245, 158, 11, 0.38);
+  box-shadow: 0 8px 22px -8px rgba(245, 158, 11, 0.25);
+}
+
+[data-theme="neumorphism"] .theme-option-card.is-selected {
+  background: #f7e8ec;
+  border-color: rgba(225, 29, 72, 0.2);
+  box-shadow:
+    inset 2px 2px 5px rgba(197, 205, 216, 0.65),
+    inset -2px -2px 5px rgba(255, 255, 255, 0.85);
+}
+
+[data-theme="glassmorphism"] .theme-option-card.is-selected {
+  background: rgba(238, 242, 255, 0.85);
+  border-color: rgba(124, 58, 237, 0.3);
+  box-shadow: 0 8px 20px -6px rgba(124, 58, 237, 0.16);
+}
+
+.option-icon-box {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--bg-pill);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+  transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-theme="neumorphism"] .option-icon-box:not(.is-selected-icon) {
+  background: #e6ebf1;
+  box-shadow:
+    3px 3px 7px #c5cdd8,
+    -3px -3px 7px #ffffff;
+  border-color: rgba(255, 255, 255, 0.65);
+}
+
+[data-theme="dark-neon"] .theme-option-card.is-selected .option-icon-box {
+  background: linear-gradient(135deg, #f59e0b 0%, #ffb703 100%);
+  color: #090d16;
+  border-color: transparent;
+  box-shadow: 0 8px 18px -4px rgba(245, 158, 11, 0.45);
+}
+
+[data-theme="neumorphism"] .theme-option-card.is-selected .option-icon-box {
+  background: #e11d48;
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 8px 18px -4px rgba(225, 29, 72, 0.42);
+}
+
+[data-theme="glassmorphism"] .theme-option-card.is-selected .option-icon-box {
+  background: linear-gradient(135deg, #7c3aed 0%, #6366f1 100%);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 8px 18px -4px rgba(124, 58, 237, 0.42);
+}
+
+/* Pulse Animation untuk WebSocket Live */
+@keyframes livePulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.45);
+    opacity: 0.45;
+  }
+}
+
+.live-dot {
+  animation: livePulse 1.8s infinite ease-in-out;
+}
+
+/* CTA AI Button Gradient */
+.btn-ai-cta {
+  background: linear-gradient(135deg, #ff9900 0%, #ffb703 100%);
+  color: #090d16;
+  font-weight: 700;
+  box-shadow: 0 4px 16px rgba(255, 166, 0, 0.32);
+}
+
+.btn-ai-cta:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 20px rgba(255, 166, 0, 0.45);
+}
+
+[data-theme="neumorphism"] .btn-ai-cta {
+  background: linear-gradient(135deg, #e11d48 0%, #f43f5e 100%);
+  color: #ffffff;
+  box-shadow:
+    5px 5px 12px rgba(225, 29, 72, 0.3),
+    -3px -3px 10px #ffffff;
+}
+
+[data-theme="glassmorphism"] .btn-ai-cta {
+  background: linear-gradient(135deg, #7c3aed 0%, #ec4899 100%);
+  color: #ffffff;
+  box-shadow: 0 6px 20px rgba(124, 58, 237, 0.32);
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Custom subtle scrollbars for dense trading terminal panels */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.24);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.42);
+}

@@ -1,0 +1,1621 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark-neon">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bybit Pulse — Terminal Trading & Analisis AI</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    /* ==========================================================================
+       SISTEM TEMA MULTI-STYLE: DARK NEON, NEUMORPHISM, & GLASSMORPHISM
+       ========================================================================== */
+    :root {
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'JetBrains Mono', monospace;
+      --transition-speed: 0.32s;
+    }
+
+    /* 1. TEMA DARK NEON (Default Terinspirasi Tampilan Utama) */
+    [data-theme="dark-neon"] {
+      --bg-app: #070a0f;
+      --bg-surface: #0d121b;
+      --bg-surface-elevated: #131a26;
+      --bg-pill: #17202e;
+      --bg-pill-hover: #1f2b3d;
+      --border-color: rgba(56, 189, 248, 0.14);
+      --border-subtle: rgba(255, 255, 255, 0.06);
+      --text-primary: #f1f5f9;
+      --text-secondary: #94a3b8;
+      --text-muted: #64748b;
+      --accent-primary: #f59e0b;
+      --accent-primary-glow: rgba(245, 158, 11, 0.35);
+      --accent-secondary: #8b5cf6;
+      --bull-color: #00e676;
+      --bull-bg: rgba(0, 230, 118, 0.14);
+      --bear-color: #ff3b69;
+      --bear-bg: rgba(255, 59, 105, 0.14);
+      --card-shadow: 0 8px 32px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+      --pill-shadow: none;
+      --backdrop-blur: none;
+      --grid-line: rgba(148, 163, 184, 0.08);
+      --crosshair-color: rgba(148, 163, 184, 0.45);
+    }
+
+    /* 2. TEMA NEUMORPHISM (Minimalis Cerah dengan Bayangan Lembut) */
+    [data-theme="neumorphism"] {
+      --bg-app: #e6ebf1;
+      --bg-surface: #e6ebf1;
+      --bg-surface-elevated: #edf1f6;
+      --bg-pill: #e6ebf1;
+      --bg-pill-hover: #dfe5ed;
+      --border-color: rgba(255, 255, 255, 0.65);
+      --border-subtle: rgba(163, 177, 198, 0.35);
+      --text-primary: #1e293b;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --accent-primary: #e11d48;
+      --accent-primary-glow: rgba(225, 29, 72, 0.25);
+      --accent-secondary: #6366f1;
+      --bull-color: #059669;
+      --bull-bg: rgba(5, 150, 105, 0.12);
+      --bear-color: #e11d48;
+      --bear-bg: rgba(225, 29, 72, 0.12);
+      --card-shadow: 8px 8px 18px #c5cdd8, -8px -8px 18px #ffffff;
+      --pill-shadow: 4px 4px 9px #c5cdd8, -4px -4px 9px #ffffff;
+      --pill-inset: inset 3px 3px 7px #c5cdd8, inset -3px -3px 7px #ffffff;
+      --backdrop-blur: none;
+      --grid-line: rgba(100, 116, 139, 0.12);
+      --crosshair-color: rgba(30, 41, 59, 0.45);
+    }
+
+    /* 3. TEMA GLASSMORPHISM (Latar Blur dengan Nuansa Pastel) */
+    [data-theme="glassmorphism"] {
+      --bg-app: #eef2ff;
+      --bg-surface: rgba(255, 255, 255, 0.58);
+      --bg-surface-elevated: rgba(255, 255, 255, 0.78);
+      --bg-pill: rgba(255, 255, 255, 0.65);
+      --bg-pill-hover: rgba(255, 255, 255, 0.92);
+      --border-color: rgba(255, 255, 255, 0.85);
+      --border-subtle: rgba(148, 163, 184, 0.22);
+      --text-primary: #0f172a;
+      --text-secondary: #334155;
+      --text-muted: #64748b;
+      --accent-primary: #7c3aed;
+      --accent-primary-glow: rgba(124, 58, 237, 0.28);
+      --accent-secondary: #ec4899;
+      --bull-color: #059669;
+      --bull-bg: rgba(16, 185, 129, 0.16);
+      --bear-color: #e11d48;
+      --bear-bg: rgba(244, 63, 94, 0.16);
+      --card-shadow: 0 10px 30px rgba(99, 102, 241, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+      --pill-shadow: 0 4px 12px rgba(99, 102, 241, 0.06);
+      --backdrop-blur: blur(18px) saturate(160%);
+      --grid-line: rgba(99, 102, 241, 0.1);
+      --crosshair-color: rgba(79, 70, 229, 0.45);
+    }
+
+    * {
+      box-sizing: border-box;
+      transition: background-color var(--transition-speed) ease,
+                  border-color var(--transition-speed) ease,
+                  box-shadow var(--transition-speed) ease,
+                  color var(--transition-speed) ease;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background-color: var(--bg-app);
+      color: var(--text-primary);
+      margin: 0;
+      padding: 0;
+      overflow-x: hidden;
+      min-height: 100vh;
+    }
+
+    .font-mono-num {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Background Pastel Blobs khusus Glassmorphism */
+    .glass-blobs {
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.45s ease;
+      overflow: hidden;
+    }
+    [data-theme="glassmorphism"] .glass-blobs {
+      opacity: 1;
+    }
+    .blob {
+      position: absolute;
+      border-radius: 9999px;
+      filter: blur(72px);
+      opacity: 0.55;
+      animation: floatBlob 18s infinite alternate ease-in-out;
+    }
+    @keyframes floatBlob {
+      0% { transform: translate(0, 0) scale(1); }
+      100% { transform: translate(35px, -25px) scale(1.08); }
+    }
+
+    /* Komponen Kartu & Pill yang Beradaptasi dengan Tema */
+    .theme-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      box-shadow: var(--card-shadow);
+      backdrop-filter: var(--backdrop-blur);
+      -webkit-backdrop-filter: var(--backdrop-blur);
+    }
+
+    .theme-pill {
+      background: var(--bg-pill);
+      border: 1px solid var(--border-subtle);
+      box-shadow: var(--pill-shadow);
+      color: var(--text-primary);
+    }
+    .theme-pill:hover {
+      background: var(--bg-pill-hover);
+    }
+
+    /* Dropdown Gaya Tampilan (Presisi Tinggi & Ultra-Clean) */
+    .style-popover {
+      width: 344px;
+      border-radius: 24px;
+      padding: 20px;
+      background: #f8fafc;
+      color: #0f172a;
+      box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(255, 255, 255, 0.9);
+      transform-origin: top right;
+      transition: opacity 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+                  transform 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+                  visibility 0.22s;
+    }
+    .style-popover.hidden-popover {
+      opacity: 0;
+      transform: translateY(-8px) scale(0.96);
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .style-popover.visible-popover {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      visibility: visible;
+      pointer-events: auto;
+    }
+
+    /* Tombol Pemicu Tema di Header */
+    .theme-trigger-btn {
+      border-radius: 13px;
+      transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    [data-theme="dark-neon"] .theme-trigger-btn.is-open {
+      border-color: rgba(255, 255, 255, 0.26);
+      background: #1a2333;
+      box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.14);
+    }
+    [data-theme="neumorphism"] .theme-trigger-btn.is-open {
+      box-shadow: var(--pill-inset);
+      border-color: rgba(225, 29, 72, 0.25);
+    }
+    [data-theme="glassmorphism"] .theme-trigger-btn.is-open {
+      background: rgba(255, 255, 255, 0.95);
+      border-color: rgba(99, 102, 241, 0.35);
+      box-shadow: 0 6px 20px rgba(99, 102, 241, 0.14);
+    }
+    .theme-trigger-chevron {
+      transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .theme-trigger-btn.is-open .theme-trigger-chevron {
+      transform: rotate(180deg);
+    }
+
+    /* Kartu Opsi Tema di Dalam Popover */
+    .theme-option-card {
+      padding: 13px 15px;
+      border-radius: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .theme-option-card:not(.is-selected):hover {
+      background: #f1f5f9;
+      transform: translateY(-1px);
+    }
+    .option-icon-box {
+      width: 48px;
+      height: 48px;
+      border-radius: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    /* Pulse Animation untuk WebSocket Live */
+    @keyframes livePulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.45); opacity: 0.45; }
+    }
+    .live-dot {
+      animation: livePulse 1.8s infinite ease-in-out;
+    }
+
+    /* CTA AI Button Gradient */
+    .btn-ai-cta {
+      background: linear-gradient(135deg, #ff9900 0%, #ffb703 100%);
+      color: #090d16;
+      font-weight: 700;
+      box-shadow: 0 4px 16px rgba(255, 166, 0, 0.32);
+    }
+    .btn-ai-cta:hover {
+      filter: brightness(1.06);
+      transform: translateY(-1px);
+      box-shadow: 0 6px 20px rgba(255, 166, 0, 0.45);
+    }
+    [data-theme="neumorphism"] .btn-ai-cta {
+      background: linear-gradient(135deg, #e11d48 0%, #f43f5e 100%);
+      color: #ffffff;
+      box-shadow: 5px 5px 12px rgba(225, 29, 72, 0.3), -3px -3px 10px #ffffff;
+    }
+    [data-theme="glassmorphism"] .btn-ai-cta {
+      background: linear-gradient(135deg, #7c3aed 0%, #ec4899 100%);
+      color: #ffffff;
+      box-shadow: 0 6px 20px rgba(124, 58, 237, 0.32);
+    }
+  </style>
+</head>
+<body class="antialiased selection:bg-amber-500/30">
+
+  <!-- Latar Blob Pastel untuk Mode Glassmorphism -->
+  <div class="glass-blobs">
+    <div class="blob w-[420px] h-[420px] bg-purple-300 top-[-80px] left-[-60px]"></div>
+    <div class="blob w-[380px] h-[380px] bg-pink-200 top-[25%] right-[-50px]" style="animation-delay: -5s;"></div>
+    <div class="blob w-[460px] h-[460px] bg-sky-200 bottom-[-100px] left-[30%]" style="animation-delay: -10s;"></div>
+  </div>
+
+  <!-- ========================================================================
+       1. TOP NAVIGATION BAR
+       ======================================================================== -->
+  <header class="sticky top-0 z-40 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] backdrop-blur-xl">
+    <div class="max-w-[1600px] mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-3">
+      
+      <!-- Brand Logo -->
+      <div class="flex items-center gap-3 shrink-0">
+        <div class="w-9 h-9 rounded-xl flex items-center justify-center bg-gradient-to-br from-amber-400 to-orange-500 text-slate-950 shadow-md">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline>
+            <polyline points="16 7 22 7 22 13"></polyline>
+          </svg>
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="font-extrabold text-lg tracking-tight">Bybit <span class="text-amber-500">Pulse</span></span>
+          <span class="hidden sm:inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-500 border border-amber-500/25">PRO AI</span>
+        </div>
+      </div>
+
+      <!-- Center Navigation Menu -->
+      <nav class="hidden lg:flex items-center gap-1.5 bg-[var(--bg-pill)]/60 p-1 rounded-2xl border border-[var(--border-subtle)]">
+        <button data-nav="grafik" class="nav-tab px-4 py-1.5 rounded-xl text-sm font-semibold bg-[var(--bg-surface-elevated)] text-[var(--text-primary)] shadow-sm">
+          Grafik & AI
+        </button>
+        <button data-nav="screener" class="nav-tab px-4 py-1.5 rounded-xl text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+          Screener Pasar
+        </button>
+        <button data-nav="risiko" class="nav-tab px-4 py-1.5 rounded-xl text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+          Risiko & Alert
+        </button>
+        <button data-nav="backtest" class="nav-tab px-4 py-1.5 rounded-xl text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+          Backtest & Jurnal
+        </button>
+      </nav>
+
+      <!-- Right Controls: Style Switcher ('Gaya Tampilan') + Profile + AI CTA -->
+      <div class="flex items-center gap-2.5 relative">
+        
+        <!-- Tombol Pemicu Gaya Tampilan (Terang/Gelap + Gaya UI) -->
+        <div class="relative" id="styleSwitcherWrapper">
+          <button id="styleSwitcherBtn" type="button" aria-expanded="true"
+            class="theme-pill theme-trigger-btn is-open flex items-center gap-2.5 px-3.5 py-2 text-xs sm:text-[13px] font-semibold cursor-pointer select-none">
+            <span id="currentThemeIcon" class="flex items-center justify-center w-6 h-6 rounded-full bg-amber-500/15 text-amber-400 transition-colors">
+              <!-- Moon + Star Icon default -->
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+                <path d="M19 3v4"/><path d="M21 5h-4"/>
+              </svg>
+            </span>
+            <span id="currentThemeLabel" class="tracking-tight">Dark Neon</span>
+            <svg class="theme-trigger-chevron w-3.5 h-3.5 opacity-75" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+
+          <!-- POPOVER MENU: GAYA TAMPILAN (Ultra-Clean & Pixel-Accurate) -->
+          <div id="stylePopover" role="menu"
+            class="style-popover visible-popover absolute right-0 sm:right-[-48px] mt-3 max-w-[calc(100vw-24px)] z-50">
+            <div class="px-1 pb-3.5 pt-0.5 flex items-center justify-between">
+              <span class="text-[14px] font-bold tracking-tight text-[#475569]">Gaya Tampilan</span>
+              <span class="text-[12px] font-medium text-[#94a3b8]">Pilih Tema UI</span>
+            </div>
+
+            <div class="flex flex-col gap-2.5" id="themeOptionsList">
+              
+              <!-- Opsi 1: Neumorphism -->
+              <button type="button" data-select-theme="neumorphism" role="menuitemradio" aria-checked="false"
+                class="theme-option-card w-full text-left">
+                <div class="flex items-center gap-3.5 min-w-0">
+                  <div class="option-icon-box bg-[#e8ecf2] text-[#475569]">
+                    <!-- Icon Stacked Layers -->
+                    <svg class="w-[22px] h-[22px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                      <polyline points="2 17 12 22 22 17"></polyline>
+                      <polyline points="2 12 12 17 22 12"></polyline>
+                    </svg>
+                  </div>
+                  <div class="min-w-0">
+                    <div class="font-bold text-[15.5px] text-[#0f172a] leading-snug">Neumorphism</div>
+                    <div class="text-[12.5px] font-normal text-[#64748b] mt-0.5 leading-[1.35]">Minimalis cerah dengan bayangan lembut</div>
+                  </div>
+                </div>
+                <div class="option-check opacity-0 scale-75 transition-all duration-200 pl-1 shrink-0">
+                  <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="20 6 9 17 4 12"></polyline>
+                  </svg>
+                </div>
+              </button>
+
+              <!-- Opsi 2: Glassmorphism -->
+              <button type="button" data-select-theme="glassmorphism" role="menuitemradio" aria-checked="false"
+                class="theme-option-card w-full text-left">
+                <div class="flex items-center gap-3.5 min-w-0">
+                  <div class="option-icon-box bg-[#e8ecf2] text-[#475569]">
+                    <!-- Icon Sparkles -->
+                    <svg class="w-[22px] h-[22px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>
+                      <path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/>
+                    </svg>
+                  </div>
+                  <div class="min-w-0">
+                    <div class="font-bold text-[15.5px] text-[#0f172a] leading-snug">Glassmorphism</div>
+                    <div class="text-[12.5px] font-normal text-[#64748b] mt-0.5 leading-[1.35]">Latar blur dengan nuansa pastel</div>
+                  </div>
+                </div>
+                <div class="option-check opacity-0 scale-75 transition-all duration-200 pl-1 shrink-0">
+                  <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="20 6 9 17 4 12"></polyline>
+                  </svg>
+                </div>
+              </button>
+
+              <!-- Opsi 3: Dark Neon -->
+              <button type="button" data-select-theme="dark-neon" role="menuitemradio" aria-checked="true"
+                class="theme-option-card w-full text-left">
+                <div class="flex items-center gap-3.5 min-w-0">
+                  <div class="option-icon-box bg-[#e8ecf2] text-[#475569]">
+                    <!-- Icon Crescent Moon with Star -->
+                    <svg class="w-[22px] h-[22px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+                      <path d="M19 3v4"/><path d="M21 5h-4"/>
+                    </svg>
+                  </div>
+                  <div class="min-w-0">
+                    <div class="font-bold text-[15.5px] text-[#0f172a] leading-snug">Dark Neon</div>
+                    <div class="text-[12.5px] font-normal text-[#64748b] mt-0.5 leading-[1.35]">Mode gelap dengan aksen neon tajam</div>
+                  </div>
+                </div>
+                <div class="option-check opacity-0 scale-75 transition-all duration-200 pl-1 shrink-0">
+                  <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="20 6 9 17 4 12"></polyline>
+                  </svg>
+                </div>
+              </button>
+
+            </div>
+          </div>
+        </div>
+
+        <!-- User Avatar Icon -->
+        <button type="button" title="Profil Trader"
+          class="theme-pill hidden sm:flex w-9 h-9 rounded-xl items-center justify-center cursor-pointer">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path>
+            <circle cx="12" cy="7" r="4"></circle>
+          </svg>
+        </button>
+
+        <!-- Analisis AI Sekarang CTA -->
+        <button id="openAiModalBtn" type="button"
+          class="btn-ai-cta px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer shrink-0">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+            <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/>
+          </svg>
+          <span>Analisis AI Sekarang</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ========================================================================
+       MAIN CONTAINER
+       ======================================================================== -->
+  <main class="max-w-[1600px] mx-auto px-3 sm:px-6 py-4 space-y-4">
+
+    <!-- ======================================================================
+         2. MARKET TICKER & STATS BAR
+         ====================================================================== -->
+    <section class="theme-card rounded-2xl p-3.5 sm:p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        
+        <!-- Left: Favorite Star, Pair Selector, Live Price -->
+        <div class="flex flex-wrap items-center gap-3 sm:gap-4">
+          <button id="favStarBtn" type="button"
+            class="theme-pill w-9 h-9 rounded-xl flex items-center justify-center text-amber-400 cursor-pointer"
+            title="Tambah ke Favorit">
+            <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24">
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+            </svg>
+          </button>
+
+          <!-- Pair Dropdown Badge -->
+          <div class="theme-pill px-3.5 py-2 rounded-xl flex items-center gap-2.5 cursor-pointer">
+            <span id="activePairName" class="font-extrabold text-sm sm:text-base tracking-tight">BTCUSDT</span>
+            <span class="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-500">Perpetual</span>
+            <span class="text-xs text-[var(--text-muted)] font-mono-num">(3,394)</span>
+            <svg class="w-3.5 h-3.5 text-[var(--text-muted)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </div>
+
+          <!-- Harga Utama -->
+          <div class="flex items-baseline gap-2.5">
+            <span id="mainLivePrice" class="font-mono-num text-2xl sm:text-[26px] font-extrabold tracking-tight text-[var(--bull-color)]">
+              47,422.1
+            </span>
+            <span id="mainPriceChange" class="font-mono-num text-xs sm:text-sm font-bold px-2 py-0.5 rounded-lg bg-[var(--bull-bg)] text-[var(--bull-color)]">
+              +0.82% (24j)
+            </span>
+          </div>
+        </div>
+
+        <!-- Right: 24h Market Metrics -->
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 sm:gap-6 text-xs">
+          <div>
+            <div class="text-[var(--text-muted)] font-medium">High 24j</div>
+            <div id="statHigh" class="font-mono-num font-bold text-sm mt-0.5">47,662.4</div>
+          </div>
+          <div>
+            <div class="text-[var(--text-muted)] font-medium">Low 24j</div>
+            <div id="statLow" class="font-mono-num font-bold text-sm mt-0.5">45,617.4</div>
+          </div>
+          <div>
+            <div class="text-[var(--text-muted)] font-medium">Turnover 24j</div>
+            <div id="statTurnover" class="font-mono-num font-bold text-sm mt-0.5">$4.17B</div>
+          </div>
+          <div>
+            <div class="text-[var(--text-muted)] font-medium">Open Interest</div>
+            <div id="statOI" class="font-mono-num font-bold text-sm mt-0.5">$3.23B</div>
+          </div>
+          <div>
+            <div class="text-[var(--text-muted)] font-medium">Funding Rate</div>
+            <div id="statFunding" class="font-mono-num font-bold text-sm mt-0.5 text-[var(--bull-color)]">0.0038%</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Baris Kedua: Filter Aset Cepat + WebSocket Status + Jam Lokal -->
+      <div class="pt-2.5 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
+        <!-- Quick Asset Pills -->
+        <div class="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0" id="assetPills">
+          <button data-asset="BTC" class="asset-pill active-pill px-3 py-1 rounded-lg text-xs font-bold bg-amber-500/20 text-amber-500 border border-amber-500/40 cursor-pointer">BTC</button>
+          <button data-asset="ETH" class="asset-pill theme-pill px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer">ETH</button>
+          <button data-asset="SOL" class="asset-pill theme-pill px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer">SOL</button>
+          <button data-asset="XRP" class="asset-pill theme-pill px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer">XRP</button>
+          <button data-asset="DOGE" class="asset-pill theme-pill px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer">DOGE</button>
+          <button data-asset="PEPE" class="asset-pill theme-pill px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer">PEPE-S</button>
+          <button data-asset="NVDA" class="asset-pill theme-pill px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer">NVDA</button>
+        </div>
+
+        <!-- Status WebSocket & Jam UTC+7 -->
+        <div class="flex items-center gap-3 text-xs">
+          <div class="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[var(--bull-bg)] text-[var(--bull-color)] font-semibold">
+            <span class="w-2 h-2 rounded-full bg-[var(--bull-color)] live-dot"></span>
+            <span>WebSocket Live</span>
+          </div>
+          <div class="theme-pill px-3 py-1 rounded-lg font-mono-num text-[var(--text-secondary)] flex items-center gap-1.5">
+            <svg class="w-3.5 h-3.5 text-amber-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10"></circle>
+              <polyline points="12 6 12 12 16 14"></polyline>
+            </svg>
+            <span id="liveClock">09:33:00 (UTC+7 Lokal)</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Baris Ketiga: Favorites Bar -->
+      <div class="pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center gap-2 text-xs">
+        <span class="text-[var(--text-muted)] font-semibold mr-1">Favorites:</span>
+        <button data-asset="BTC" class="fav-chip theme-pill px-2.5 py-1 rounded-lg font-mono-num flex items-center gap-1.5 cursor-pointer border-amber-500/40">
+          <span class="font-bold text-[var(--text-primary)]">BTCUSDT</span>
+          <span id="favBtcPrice">47,422.10</span>
+          <span class="text-[var(--bull-color)] font-bold">+0.8%</span>
+        </button>
+        <button data-asset="ETH" class="fav-chip theme-pill px-2.5 py-1 rounded-lg font-mono-num flex items-center gap-1.5 cursor-pointer">
+          <span class="font-bold text-[var(--text-primary)]">ETHUSDT</span>
+          <span>1,455.87</span>
+          <span class="text-[var(--bull-color)] font-bold">+0.1%</span>
+        </button>
+        <button data-asset="SOL" class="fav-chip theme-pill px-2.5 py-1 rounded-lg font-mono-num flex items-center gap-1.5 cursor-pointer">
+          <span class="font-bold text-[var(--text-primary)]">SOLUSDT</span>
+          <span>57.520</span>
+          <span class="text-[var(--bear-color)] font-bold">-1.0%</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         3. MAIN WORKSPACE GRID: CHART (KIRI/TENGAH) & ORDERBOOK (KANAN)
+         ====================================================================== -->
+    <div class="grid grid-cols-1 xl:grid-cols-12 gap-4">
+      
+      <!-- KOLOM KIRI (8/12): INTERACTIVE TRADING CHART & SUB-INDICATORS -->
+      <section class="xl:col-span-8 theme-card rounded-2xl p-3.5 sm:p-4 flex flex-col justify-between">
+        
+        <!-- Toolbar Grafik -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
+          <!-- Timeframe Buttons -->
+          <div class="flex items-center gap-1" id="timeframeGroup">
+            <button data-tf="1m" class="tf-btn theme-pill px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer">1m</button>
+            <button data-tf="5m" class="tf-btn theme-pill px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer">5m</button>
+            <button data-tf="15m" class="tf-btn active-tf px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-500 text-slate-950 shadow-sm cursor-pointer">15m</button>
+            <button data-tf="1j" class="tf-btn theme-pill px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer">1j</button>
+            <button data-tf="4j" class="tf-btn theme-pill px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer">4j</button>
+            <button data-tf="1H" class="tf-btn theme-pill px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer">1H</button>
+          </div>
+
+          <!-- Indicator Toggles -->
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button id="toggleEmaBtn" type="button"
+              class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-500/15 text-amber-500 border border-amber-500/35 cursor-pointer">
+              EMA 20/50
+            </button>
+            <button id="toggleRsiMacdBtn" type="button"
+              class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-purple-500/15 text-purple-400 border border-purple-500/35 cursor-pointer">
+              RSI & MACD
+            </button>
+            <button id="toggleAiLinesBtn" type="button"
+              class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/35 cursor-pointer">
+              Garis TP/SL AI
+            </button>
+            <button id="resetZoomBtn" type="button"
+              class="theme-pill px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer">
+              Reset Zoom
+            </button>
+          </div>
+        </div>
+
+        <!-- Baris OHLCV & Indikator Real-Time saat Hover -->
+        <div id="ohlcStrip" class="py-2 px-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] sm:text-xs font-mono-num text-[var(--text-secondary)]">
+          <span id="ohlcTime" class="font-semibold text-[var(--text-primary)]">12 Des 09:30</span>
+          <span>O <strong id="ohlcOpen" class="text-[var(--bull-color)]">47,407.0</strong></span>
+          <span>H <strong id="ohlcHigh" class="text-[var(--bull-color)]">47,425.8</strong></span>
+          <span>L <strong id="ohlcLow" class="text-[var(--bull-color)]">47,380.4</strong></span>
+          <span>C <strong id="ohlcClose" class="text-[var(--bull-color)]">47,422.0</strong></span>
+          <span class="opacity-40">|</span>
+          <span>RSI(14) <strong id="ohlcRsi" class="text-[var(--text-primary)]">68.5</strong></span>
+          <span>MACD <strong id="ohlcMacd" class="text-[var(--bull-color)]">30.2314</strong></span>
+          <span>ATR <strong id="ohlcAtr" class="text-[var(--text-primary)]">0.41%</strong></span>
+        </div>
+
+        <!-- Area Kanvas Grafik Multi-Pane (Candlestick + Volume + RSI + MACD) -->
+        <div id="chartContainer" class="relative w-full h-[460px] sm:h-[510px] rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)]/40 select-none">
+          <canvas id="tradingCanvas" class="w-full h-full block cursor-crosshair"></canvas>
+          
+          <!-- Watermark Subtle -->
+          <div class="pointer-events-none absolute bottom-16 right-16 opacity-20 flex items-center gap-1.5 text-xs font-bold tracking-wider">
+            <span>Bybit Pulse AI Engine</span>
+          </div>
+        </div>
+
+        <!-- Bottom Indicator Summary Footer -->
+        <div class="pt-3 mt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-xs font-mono-num">
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span><span class="text-amber-500 font-bold">EMA 20:</span> <span id="footerEma20">47,148.6</span></span>
+            <span><span class="text-sky-400 font-bold">EMA 50:</span> <span id="footerEma50">46,935.4</span></span>
+            <span><span class="text-purple-400 font-bold">RSI(14):</span> <span id="footerRsi">68.5</span></span>
+            <span><span class="text-[var(--text-muted)]">Support:</span> <strong class="text-[var(--bull-color)]">46,706.2</strong></span>
+            <span><span class="text-[var(--text-muted)]">Resistance:</span> <strong class="text-[var(--bear-color)]">47,442.2</strong></span>
+          </div>
+          <div class="text-[11px] text-[var(--text-muted)]">
+            Arahkan kursor pada grafik untuk inspeksi candle
+          </div>
+        </div>
+      </section>
+
+      <!-- KOLOM KANAN (4/12): ORDERBOOK & TRADE LIVE -->
+      <aside class="xl:col-span-4 theme-card rounded-2xl p-3.5 sm:p-4 flex flex-col justify-between">
+        <div>
+          <!-- Header Tabs: Orderbook | Trade Live + Spread -->
+          <div class="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
+            <div class="flex items-center gap-1.5 bg-[var(--bg-pill)] p-1 rounded-xl">
+              <button id="tabOrderbook" type="button"
+                class="px-3 py-1 rounded-lg text-xs font-bold bg-[var(--bg-surface-elevated)] text-[var(--text-primary)] shadow-sm cursor-pointer">
+                Orderbook
+              </button>
+              <button id="tabTradeLive" type="button"
+                class="px-3 py-1 rounded-lg text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer">
+                Trade Live
+              </button>
+            </div>
+            <div class="text-xs font-mono-num text-[var(--text-muted)]">
+              Spread <span class="text-[var(--text-primary)] font-semibold">0.002%</span>
+            </div>
+          </div>
+
+          <!-- Kedalaman Orderbook & Taker Ratio Bars -->
+          <div class="py-3 space-y-2.5 border-b border-[var(--border-subtle)] text-[11px] font-semibold">
+            <div>
+              <div class="flex justify-between mb-1">
+                <span class="text-[var(--bull-color)]">Bid 14%</span>
+                <span class="text-[var(--text-muted)]">Kedalaman Orderbook</span>
+                <span class="text-[var(--bear-color)]">Ask 86%</span>
+              </div>
+              <div class="w-full h-1.5 rounded-full bg-[var(--bear-bg)] overflow-hidden flex">
+                <div class="h-full bg-[var(--bull-color)] rounded-l-full" style="width: 14%"></div>
+                <div class="h-full bg-[var(--bear-color)] rounded-r-full" style="width: 86%"></div>
+              </div>
+            </div>
+
+            <div>
+              <div class="flex justify-between mb-1">
+                <span class="text-[var(--bull-color)]">Taker Buy 7%</span>
+                <span class="text-[var(--bear-color)]">Sell 93%</span>
+              </div>
+              <div class="w-full h-1.5 rounded-full bg-[var(--bear-bg)] overflow-hidden flex">
+                <div class="h-full bg-[var(--bull-color)] rounded-l-full" style="width: 7%"></div>
+                <div class="h-full bg-[var(--bear-color)] rounded-r-full" style="width: 93%"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- KONTEN TAB 1: ORDERBOOK -->
+          <div id="orderbookView" class="pt-2">
+            <!-- Table Header -->
+            <div class="grid grid-cols-3 text-[11px] font-semibold text-[var(--text-muted)] pb-1.5 px-1">
+              <span>Harga (USDT)</span>
+              <span class="text-right">Ukuran (BTC)</span>
+              <span class="text-right">Total</span>
+            </div>
+
+            <!-- ASKS (SELL ORDERS - MERAH) -->
+            <div id="asksList" class="space-y-0.5 font-mono-num text-xs"></div>
+
+            <!-- MID MARKET PRICE BANNER -->
+            <div class="my-2.5 py-2 px-3 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] flex items-center justify-between">
+              <div class="flex items-center gap-2">
+                <span id="midMarketPrice" class="font-mono-num text-base font-extrabold text-[var(--bull-color)]">47,422.1</span>
+                <svg class="w-4 h-4 text-[var(--bull-color)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                  <line x1="12" y1="19" x2="12" y2="5"></line>
+                  <polyline points="5 12 12 5 19 12"></polyline>
+                </svg>
+              </div>
+              <span class="text-[11px] font-medium text-[var(--text-muted)]">Last Market Price</span>
+            </div>
+
+            <!-- BIDS (BUY ORDERS - HIJAU) -->
+            <div id="bidsList" class="space-y-0.5 font-mono-num text-xs"></div>
+          </div>
+
+          <!-- KONTEN TAB 2: TRADE LIVE -->
+          <div id="tradeLiveView" class="hidden pt-2">
+            <div class="grid grid-cols-3 text-[11px] font-semibold text-[var(--text-muted)] pb-1.5 px-1">
+              <span>Harga</span>
+              <span class="text-right">Jumlah</span>
+              <span class="text-right">Waktu</span>
+            </div>
+            <div id="liveTradesList" class="space-y-1 font-mono-num text-xs max-h-[430px] overflow-y-auto"></div>
+          </div>
+        </div>
+
+        <!-- Mini Quick Order / AI Signal Summary Footer -->
+        <div class="mt-4 pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between text-xs">
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 rounded-md bg-[var(--bull-bg)] text-[var(--bull-color)] font-bold">Sinyal AI: LONG</span>
+            <span class="text-[var(--text-muted)]">Probabilitas <strong class="text-[var(--text-primary)]">74.2%</strong></span>
+          </div>
+          <button id="quickAiTrigger" type="button" class="text-amber-500 hover:underline font-semibold cursor-pointer">
+            Detail Target →
+          </button>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- ========================================================================
+       4. MODAL ANALISIS AI SEKARANG
+       ======================================================================== -->
+  <div id="aiModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+    <div class="theme-card w-full max-w-lg rounded-3xl p-6 space-y-5 relative">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-10 h-10 rounded-2xl bg-amber-500/20 text-amber-500 flex items-center justify-center">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/>
+            </svg>
+          </div>
+          <div>
+            <h3 class="font-extrabold text-lg">Analisis AI Pulse — <span id="modalPairTitle">BTCUSDT</span></h3>
+            <p class="text-xs text-[var(--text-muted)]">Pemindaian Multi-Timeframe & Sentimen Orderbook</p>
+          </div>
+        </div>
+        <button id="closeAiModalBtn" type="button" class="theme-pill w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer">
+          ✕
+        </button>
+      </div>
+
+      <div class="grid grid-cols-3 gap-3 text-center">
+        <div class="p-3 rounded-2xl bg-[var(--bull-bg)] border border-[var(--bull-color)]/25">
+          <div class="text-[11px] text-[var(--text-secondary)]">Rekomendasi</div>
+          <div class="font-extrabold text-base text-[var(--bull-color)] mt-0.5">BUY / LONG</div>
+        </div>
+        <div class="p-3 rounded-2xl bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)]">
+          <div class="text-[11px] text-[var(--text-secondary)]">Take Profit (TP)</div>
+          <div class="font-mono-num font-bold text-sm text-[var(--bull-color)] mt-0.5">48,150.0</div>
+        </div>
+        <div class="p-3 rounded-2xl bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)]">
+          <div class="text-[11px] text-[var(--text-secondary)]">Stop Loss (SL)</div>
+          <div class="font-mono-num font-bold text-sm text-[var(--bear-color)] mt-0.5">46,890.0</div>
+        </div>
+      </div>
+
+      <div class="space-y-2 text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed bg-[var(--bg-surface-elevated)] p-4 rounded-2xl border border-[var(--border-subtle)]">
+        <p><strong class="text-[var(--text-primary)]">• Struktur Tren:</strong> Harga berhasil rebound dari area demand 45,617 dan menembus di atas <span class="text-amber-500 font-semibold">EMA 20 (47,148.6)</span> serta <span class="text-sky-400 font-semibold">EMA 50 (46,935.4)</span> dengan momentum bullish sehat.</p>
+        <p><strong class="text-[var(--text-primary)]">• Momentum Indikator:</strong> RSI(14) berada di level <span class="font-mono-num font-bold text-[var(--text-primary)]">68.5</span> (mendekati zona kuat tanpa divergensi bearish) didukung histogram MACD positif (+30.23).</p>
+        <p><strong class="text-[var(--text-primary)]">• Strategi Eksekusi:</strong> Aktifkan tombol <em>"Garis TP/SL AI"</em> di toolbar grafik untuk memantau level target secara visual.</p>
+      </div>
+
+      <div class="flex justify-end gap-2">
+        <button id="applyAiLinesModalBtn" type="button" class="btn-ai-cta px-4 py-2.5 rounded-xl text-xs sm:text-sm cursor-pointer">
+          Tampilkan Garis TP/SL di Grafik
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       JAVASCRIPT: THEME ENGINE, INTERACTIVE CANVAS CHART, & LIVE SIMULATION
+       ======================================================================== -->
+  <script>
+    (function () {
+      // ----------------------------------------------------------------------
+      // 1. STATE APLIKASI & KONFIGURASI ASET
+      // ----------------------------------------------------------------------
+      const assetConfigs = {
+        BTC: { pair: 'BTCUSDT', price: 47422.1, change: '+0.82% (24j)', bull: true, high: '47,662.4', low: '45,617.4', vol: '$4.17B', oi: '$3.23B', step: 0.5 },
+        ETH: { pair: 'ETHUSDT', price: 1455.87, change: '+0.14% (24j)', bull: true, high: '1,482.50', low: '1,412.10', vol: '$2.14B', oi: '$1.48B', step: 0.15 },
+        SOL: { pair: 'SOLUSDT', price: 57.52, change: '-1.02% (24j)', bull: false, high: '59.40', low: '56.10', vol: '$980.4M', oi: '$612.8M', step: 0.02 },
+        XRP: { pair: 'XRPUSDT', price: 0.6245, change: '+2.45% (24j)', bull: true, high: '0.6410', low: '0.6012', vol: '$645.2M', oi: '$410.5M', step: 0.0005 },
+        DOGE: { pair: 'DOGEUSDT', price: 0.0942, change: '+1.68% (24j)', bull: true, high: '0.0975', low: '0.0901', vol: '$512.0M', oi: '$325.1M', step: 0.0001 },
+        PEPE: { pair: '1000PEPEUSDT', price: 0.00142, change: '-0.64% (24j)', bull: false, high: '0.00149', low: '0.00136', vol: '$388.7M', oi: '$194.2M', step: 0.00001 },
+        NVDA: { pair: 'NVDAUSDT', price: 138.45, change: '+3.12% (24j)', bull: true, high: '140.20', low: '134.10', vol: '$820.5M', oi: '$540.0M', step: 0.05 }
+      };
+
+      const state = {
+        theme: 'dark-neon',
+        asset: 'BTC',
+        timeframe: '15m',
+        basePrice: 47422.1,
+        showEma: true,
+        showRsiMacd: true,
+        showAiLines: true,
+        hoverIndex: -1,
+        candles: []
+      };
+
+      // ----------------------------------------------------------------------
+      // 2. THEME SWITCHER ('Gaya Tampilan' Presisi Tinggi)
+      // ----------------------------------------------------------------------
+      const stylePopover = document.getElementById('stylePopover');
+      const styleSwitcherBtn = document.getElementById('styleSwitcherBtn');
+      const currentThemeLabel = document.getElementById('currentThemeLabel');
+      const currentThemeIcon = document.getElementById('currentThemeIcon');
+      const themeOptionCards = document.querySelectorAll('.theme-option-card');
+
+      const themeMeta = {
+        'neumorphism': {
+          label: 'Neumorphism',
+          cardBg: '#f7e8ec',
+          cardBorder: 'rgba(220, 20, 60, 0.14)',
+          iconBoxBg: '#dc143c',
+          iconShadow: '0 8px 18px -4px rgba(220, 20, 60, 0.42)',
+          checkColor: '#dc143c',
+          triggerBadgeClass: 'bg-rose-500/15 text-rose-600',
+          iconSvg: `<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>`
+        },
+        'glassmorphism': {
+          label: 'Glassmorphism',
+          cardBg: '#eef2ff',
+          cardBorder: 'rgba(99, 102, 241, 0.16)',
+          iconBoxBg: '#6366f1',
+          iconShadow: '0 8px 18px -4px rgba(99, 102, 241, 0.42)',
+          checkColor: '#6366f1',
+          triggerBadgeClass: 'bg-indigo-500/15 text-indigo-600',
+          iconSvg: `<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>`
+        },
+        'dark-neon': {
+          label: 'Dark Neon',
+          cardBg: '#ebf0f5',
+          cardBorder: 'rgba(15, 23, 42, 0.1)',
+          iconBoxBg: '#131722',
+          iconShadow: '0 8px 18px -4px rgba(19, 23, 34, 0.38)',
+          checkColor: '#0f172a',
+          triggerBadgeClass: 'bg-amber-500/15 text-amber-400',
+          iconSvg: `<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/><path d="M19 3v4"/><path d="M21 5h-4"/></svg>`
+        }
+      };
+
+      function applyTheme(themeKey) {
+        state.theme = themeKey;
+        document.documentElement.setAttribute('data-theme', themeKey);
+
+        // Update tombol header
+        const meta = themeMeta[themeKey];
+        currentThemeLabel.textContent = meta.label;
+        currentThemeIcon.className = `flex items-center justify-center w-6 h-6 rounded-full transition-colors ${meta.triggerBadgeClass}`;
+        currentThemeIcon.innerHTML = meta.iconSvg;
+
+        // Update kartu pilihan aktif di dalam Popover 'Gaya Tampilan'
+        themeOptionCards.forEach(card => {
+          const key = card.getAttribute('data-select-theme');
+          const iconBox = card.querySelector('.option-icon-box');
+          const checkMark = card.querySelector('.option-check');
+          const isSelected = key === themeKey;
+
+          card.classList.toggle('is-selected', isSelected);
+          card.setAttribute('aria-checked', isSelected ? 'true' : 'false');
+
+          if (isSelected) {
+            card.style.backgroundColor = meta.cardBg;
+            card.style.borderColor = meta.cardBorder;
+            iconBox.style.backgroundColor = meta.iconBoxBg;
+            iconBox.style.color = '#ffffff';
+            iconBox.style.boxShadow = meta.iconShadow;
+            checkMark.style.color = meta.checkColor;
+            checkMark.classList.remove('opacity-0', 'scale-75');
+            checkMark.classList.add('opacity-100', 'scale-100');
+          } else {
+            card.style.backgroundColor = '';
+            card.style.borderColor = 'transparent';
+            iconBox.style.backgroundColor = '#e8ecf2';
+            iconBox.style.color = '#475569';
+            iconBox.style.boxShadow = 'none';
+            checkMark.classList.add('opacity-0', 'scale-75');
+            checkMark.classList.remove('opacity-100', 'scale-100');
+          }
+        });
+
+        // Gambar ulang canvas agar warna grid, teks, dan candle menyesuaikan tema
+        drawChart();
+      }
+
+      function setPopoverOpen(open) {
+        styleSwitcherBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        if (open) {
+          stylePopover.classList.remove('hidden-popover');
+          stylePopover.classList.add('visible-popover');
+          styleSwitcherBtn.classList.add('is-open');
+        } else {
+          stylePopover.classList.add('hidden-popover');
+          stylePopover.classList.remove('visible-popover');
+          styleSwitcherBtn.classList.remove('is-open');
+        }
+      }
+
+      styleSwitcherBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const isHidden = stylePopover.classList.contains('hidden-popover');
+        setPopoverOpen(isHidden);
+      });
+
+      themeOptionCards.forEach(card => {
+        card.addEventListener('click', () => {
+          const selected = card.getAttribute('data-select-theme');
+          applyTheme(selected);
+        });
+      });
+
+      document.addEventListener('click', (e) => {
+        if (!document.getElementById('styleSwitcherWrapper').contains(e.target)) {
+          setPopoverOpen(false);
+        }
+      });
+
+      // ----------------------------------------------------------------------
+      // 3. GENERATE DATA CANDLESTICK & INDIKATOR REALISTIS
+      // ----------------------------------------------------------------------
+      function generateMarketData(basePrice) {
+        const count = 95;
+        const candles = [];
+        // Pola harga menyerupai screenshot: puncak awal di ~50.8k, turun ke ~45.8k, lalu rebound ke ~47.4k
+        let price = basePrice * 1.045;
+        const now = new Date();
+
+        for (let i = 0; i < count; i++) {
+          const progress = i / count;
+          let trendBias = 0;
+          if (progress < 0.12) trendBias = 0.0022;
+          else if (progress < 0.72) trendBias = -0.0019;
+          else trendBias = 0.0018;
+
+          const volatility = basePrice * 0.0042;
+          const open = price;
+          const change = (Math.random() - 0.48 + trendBias * 140) * volatility;
+          const close = Math.max(basePrice * 0.85, open + change);
+          const high = Math.max(open, close) + Math.random() * volatility * 0.75;
+          const low = Math.min(open, close) - Math.random() * volatility * 0.75;
+          const volume = 18 + Math.random() * 85 + (Math.abs(change) / volatility) * 45;
+
+          const t = new Date(now.getTime() - (count - 1 - i) * 15 * 60000);
+          const dateStr = `${t.getDate()} Des ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
+
+          candles.push({ open, high, low, close, volume, time: dateStr });
+          price = close;
+        }
+
+        // Kalibrasi candle terakhir agar tepat pada basePrice
+        const last = candles[candles.length - 1];
+        const ratio = basePrice / last.close;
+        candles.forEach(c => {
+          c.open *= ratio;
+          c.high *= ratio;
+          c.low *= ratio;
+          c.close *= ratio;
+        });
+
+        // Hitung EMA 20, EMA 50, RSI 14, & MACD
+        let ema20 = candles[0].close;
+        let ema50 = candles[0].close;
+        const k20 = 2 / (20 + 1);
+        const k50 = 2 / (50 + 1);
+
+        candles.forEach((c, idx) => {
+          ema20 = c.close * k20 + ema20 * (1 - k20);
+          ema50 = c.close * k50 + ema50 * (1 - k50);
+          c.ema20 = ema20;
+          c.ema50 = ema50;
+
+          // Simulasi RSI(14) realistis (40 - 78)
+          const wave = Math.sin(idx * 0.16) * 14 + (c.close >= c.open ? 4.5 : -3.8);
+          c.rsi = Math.min(82, Math.max(28, 56 + wave + (idx / count) * 10));
+
+          // Simulasi MACD
+          c.macd = (ema20 - ema50) * 0.85;
+          c.signal = idx > 0 ? candles[idx - 1].signal * 0.8 + c.macd * 0.2 : c.macd;
+          c.hist = c.macd - c.signal;
+        });
+
+        // Pastikan candle terakhir sesuai angka referensi
+        const tail = candles[candles.length - 1];
+        tail.rsi = 68.5;
+        tail.macd = 30.2314;
+
+        state.candles = candles;
+      }
+
+      // ----------------------------------------------------------------------
+      // 4. RENDER GRAFIK HTML5 CANVAS RESPONSIF
+      // ----------------------------------------------------------------------
+      const canvas = document.getElementById('tradingCanvas');
+      const ctx = canvas.getContext('2d');
+
+      function formatPrice(val) {
+        if (val >= 1000) return val.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+        if (val >= 1) return val.toFixed(2);
+        return val.toFixed(5);
+      }
+
+      function drawChart() {
+        const container = document.getElementById('chartContainer');
+        const dpr = window.devicePixelRatio || 1;
+        const rect = container.getBoundingClientRect();
+        canvas.width = rect.width * dpr;
+        canvas.height = rect.height * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        const width = rect.width;
+        const height = rect.height;
+        const rightAxisWidth = 68;
+        const bottomAxisHeight = 24;
+        const plotWidth = width - rightAxisWidth;
+        const plotHeight = height - bottomAxisHeight;
+
+        // Ambil warna berdasarkan tema aktif
+        const isDark = state.theme === 'dark-neon';
+        const bullColor = isDark ? '#00e676' : '#059669';
+        const bearColor = isDark ? '#ff3b69' : '#e11d48';
+        const gridColor = isDark ? 'rgba(148, 163, 184, 0.08)' : 'rgba(100, 116, 139, 0.14)';
+        const textColor = isDark ? '#64748b' : '#475569';
+        const ema20Color = '#f59e0b';
+        const ema50Color = '#38bdf8';
+        const rsiColor = isDark ? '#a78bfa' : '#7c3aed';
+
+        ctx.clearRect(0, 0, width, height);
+
+        // Pembagian tinggi area pane
+        const mainH = state.showRsiMacd ? plotHeight * 0.62 : plotHeight;
+        const rsiH = state.showRsiMacd ? plotHeight * 0.19 : 0;
+        const macdH = state.showRsiMacd ? plotHeight * 0.19 : 0;
+
+        const candles = state.candles;
+        if (!candles.length) return;
+
+        // Cari Min/Max harga
+        let minPrice = Infinity;
+        let maxPrice = -Infinity;
+        let maxVol = 0;
+        candles.forEach(c => {
+          if (c.low < minPrice) minPrice = c.low;
+          if (c.high > maxPrice) maxPrice = c.high;
+          if (c.volume > maxVol) maxVol = c.volume;
+        });
+        const pad = (maxPrice - minPrice) * 0.08;
+        minPrice -= pad;
+        maxPrice += pad;
+
+        const priceToY = (p) => mainH - ((p - minPrice) / (maxPrice - minPrice)) * mainH;
+        const candleStep = plotWidth / candles.length;
+        const candleBodyW = Math.max(2.5, candleStep * 0.62);
+
+        // 1. Gambar Grid Horizontal & Sumbu Harga Kanan
+        ctx.font = '500 10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        const gridSteps = 5;
+        for (let i = 0; i <= gridSteps; i++) {
+          const y = (mainH / gridSteps) * i;
+          const pVal = maxPrice - ((maxPrice - minPrice) / gridSteps) * i;
+
+          ctx.strokeStyle = gridColor;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(plotWidth, y);
+          ctx.stroke();
+
+          ctx.fillStyle = textColor;
+          ctx.fillText(formatPrice(pVal), plotWidth + 6, y + 3);
+        }
+
+        // Pemisah vertikal sumbu kanan
+        ctx.strokeStyle = gridColor;
+        ctx.beginPath();
+        ctx.moveTo(plotWidth, 0);
+        ctx.lineTo(plotWidth, plotHeight);
+        ctx.stroke();
+
+        // 2. Gambar Volume Histogram di dasar Main Chart
+        candles.forEach((c, i) => {
+          const x = i * candleStep + candleStep / 2;
+          const vH = (c.volume / maxVol) * (mainH * 0.18);
+          ctx.fillStyle = c.close >= c.open
+            ? (isDark ? 'rgba(0, 230, 118, 0.22)' : 'rgba(5, 150, 105, 0.22)')
+            : (isDark ? 'rgba(255, 59, 105, 0.22)' : 'rgba(225, 29, 72, 0.22)');
+          ctx.fillRect(x - candleBodyW / 2, mainH - vH, candleBodyW, vH);
+        });
+
+        // 3. Gambar Candlesticks
+        candles.forEach((c, i) => {
+          const x = i * candleStep + candleStep / 2;
+          const isBull = c.close >= c.open;
+          const color = isBull ? bullColor : bearColor;
+
+          const yHigh = priceToY(c.high);
+          const yLow = priceToY(c.low);
+          const yOpen = priceToY(c.open);
+          const yClose = priceToY(c.close);
+
+          // Wick
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.moveTo(x, yHigh);
+          ctx.lineTo(x, yLow);
+          ctx.stroke();
+
+          // Body
+          ctx.fillStyle = color;
+          const bodyTop = Math.min(yOpen, yClose);
+          const bodyHeight = Math.max(1.5, Math.abs(yClose - yOpen));
+          ctx.fillRect(x - candleBodyW / 2, bodyTop, candleBodyW, bodyHeight);
+        });
+
+        // 4. Gambar Garis EMA 20 & EMA 50
+        if (state.showEma) {
+          // EMA 20
+          ctx.strokeStyle = ema20Color;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          candles.forEach((c, i) => {
+            const x = i * candleStep + candleStep / 2;
+            const y = priceToY(c.ema20);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+
+          // EMA 50
+          ctx.strokeStyle = ema50Color;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          candles.forEach((c, i) => {
+            const x = i * candleStep + candleStep / 2;
+            const y = priceToY(c.ema50);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+        }
+
+        // 5. Gambar Garis TP/SL AI (Opsional)
+        if (state.showAiLines) {
+          const lastClose = candles[candles.length - 1].close;
+          const tpPrice = lastClose * 1.015;
+          const slPrice = lastClose * 0.988;
+
+          // TP Line
+          const yTp = priceToY(tpPrice);
+          if (yTp > 10 && yTp < mainH - 10) {
+            ctx.save();
+            ctx.setLineDash([5, 4]);
+            ctx.strokeStyle = bullColor;
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(0, yTp);
+            ctx.lineTo(plotWidth, yTp);
+            ctx.stroke();
+            ctx.fillStyle = bullColor;
+            ctx.fillText(`AI TP: ${formatPrice(tpPrice)}`, 10, yTp - 4);
+            ctx.restore();
+          }
+
+          // SL Line
+          const ySl = priceToY(slPrice);
+          if (ySl > 10 && ySl < mainH - 10) {
+            ctx.save();
+            ctx.setLineDash([5, 4]);
+            ctx.strokeStyle = bearColor;
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(0, ySl);
+            ctx.lineTo(plotWidth, ySl);
+            ctx.stroke();
+            ctx.fillStyle = bearColor;
+            ctx.fillText(`AI SL: ${formatPrice(slPrice)}`, 10, ySl - 4);
+            ctx.restore();
+          }
+        }
+
+        // 6. Garis Harga Aktif Saat Ini + Badge di Sumbu Kanan
+        const lastCandle = candles[candles.length - 1];
+        const yLast = priceToY(lastCandle.close);
+        ctx.save();
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = bullColor;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, yLast);
+        ctx.lineTo(plotWidth, yLast);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.fillStyle = bullColor;
+        ctx.beginPath();
+        ctx.roundRect(plotWidth + 3, yLast - 9, rightAxisWidth - 6, 18, 4);
+        ctx.fill();
+        ctx.fillStyle = '#04100a';
+        ctx.font = 'bold 10px "JetBrains Mono", monospace';
+        ctx.fillText(formatPrice(lastCandle.close), plotWidth + 7, yLast + 3.5);
+
+        // 7. SUB-PANES: RSI(14) & MACD
+        if (state.showRsiMacd) {
+          const rsiTop = mainH;
+          const macdTop = mainH + rsiH;
+
+          // Garis pemisah pane
+          ctx.strokeStyle = gridColor;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(0, rsiTop);
+          ctx.lineTo(width, rsiTop);
+          ctx.moveTo(0, macdTop);
+          ctx.lineTo(width, macdTop);
+          ctx.stroke();
+
+          // Area shading RSI (30 - 70)
+          ctx.fillStyle = isDark ? 'rgba(139, 92, 246, 0.07)' : 'rgba(124, 58, 237, 0.07)';
+          ctx.fillRect(0, rsiTop + rsiH * 0.25, plotWidth, rsiH * 0.5);
+
+          // Garis RSI
+          ctx.strokeStyle = rsiColor;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          candles.forEach((c, i) => {
+            const x = i * candleStep + candleStep / 2;
+            const y = rsiTop + rsiH - ((c.rsi - 20) / 70) * rsiH;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+
+          // Badge RSI Kanan
+          const yRsiLast = rsiTop + rsiH - ((lastCandle.rsi - 20) / 70) * rsiH;
+          ctx.fillStyle = rsiColor;
+          ctx.beginPath();
+          ctx.roundRect(plotWidth + 3, yRsiLast - 8, rightAxisWidth - 6, 16, 4);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
+          ctx.fillText(`RSI ${lastCandle.rsi.toFixed(1)}`, plotWidth + 6, yRsiLast + 3);
+
+          // MACD Histogram & Lines
+          const macdMid = macdTop + macdH / 2;
+          let maxMacd = 1;
+          candles.forEach(c => {
+            maxMacd = Math.max(maxMacd, Math.abs(c.macd), Math.abs(c.hist));
+          });
+
+          candles.forEach((c, i) => {
+            const x = i * candleStep + candleStep / 2;
+            const hVal = (c.hist / maxMacd) * (macdH * 0.42);
+            ctx.fillStyle = c.hist >= 0 ? bullColor : bearColor;
+            ctx.globalAlpha = 0.65;
+            if (hVal >= 0) ctx.fillRect(x - candleBodyW / 2, macdMid - hVal, candleBodyW, hVal);
+            else ctx.fillRect(x - candleBodyW / 2, macdMid, candleBodyW, -hVal);
+            ctx.globalAlpha = 1;
+          });
+
+          // MACD Line
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          candles.forEach((c, i) => {
+            const x = i * candleStep + candleStep / 2;
+            const y = macdMid - (c.macd / maxMacd) * (macdH * 0.42);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+
+          // Signal Line
+          ctx.strokeStyle = '#f59e0b';
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          candles.forEach((c, i) => {
+            const x = i * candleStep + candleStep / 2;
+            const y = macdMid - (c.signal / maxMacd) * (macdH * 0.42);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+        }
+
+        // 8. Sumbu Waktu Bawah
+        ctx.fillStyle = textColor;
+        ctx.font = '500 10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        const labelEvery = Math.max(10, Math.floor(candles.length / 6));
+        candles.forEach((c, i) => {
+          if (i % labelEvery === 0 && i < candles.length - 4) {
+            const x = i * candleStep + candleStep / 2;
+            ctx.fillText(c.time.split(' ')[1], x, height - 7);
+          }
+        });
+
+        // 9. Crosshair Interaktif saat Hover
+        if (state.hoverIndex >= 0 && state.hoverIndex < candles.length) {
+          const hc = candles[state.hoverIndex];
+          const hx = state.hoverIndex * candleStep + candleStep / 2;
+          const hy = priceToY(hc.close);
+
+          ctx.save();
+          ctx.setLineDash([4, 4]);
+          ctx.strokeStyle = isDark ? 'rgba(226, 232, 240, 0.45)' : 'rgba(30, 41, 59, 0.45)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(hx, 0);
+          ctx.lineTo(hx, plotHeight);
+          ctx.moveTo(0, hy);
+          ctx.lineTo(plotWidth, hy);
+          ctx.stroke();
+          ctx.restore();
+
+          // Update OHLC Top Strip
+          document.getElementById('ohlcTime').textContent = hc.time;
+          document.getElementById('ohlcOpen').textContent = formatPrice(hc.open);
+          document.getElementById('ohlcHigh').textContent = formatPrice(hc.high);
+          document.getElementById('ohlcLow').textContent = formatPrice(hc.low);
+          document.getElementById('ohlcClose').textContent = formatPrice(hc.close);
+          document.getElementById('ohlcRsi').textContent = hc.rsi.toFixed(1);
+          document.getElementById('ohlcMacd').textContent = hc.macd.toFixed(4);
+        }
+      }
+
+      // Mouse & Touch Event pada Canvas
+      canvas.addEventListener('mousemove', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const plotWidth = rect.width - 68;
+        if (x >= 0 && x <= plotWidth) {
+          const idx = Math.floor((x / plotWidth) * state.candles.length);
+          state.hoverIndex = Math.min(state.candles.length - 1, Math.max(0, idx));
+          drawChart();
+        }
+      });
+
+      canvas.addEventListener('mouseleave', () => {
+        state.hoverIndex = -1;
+        drawChart();
+      });
+
+      window.addEventListener('resize', drawChart);
+
+      // ----------------------------------------------------------------------
+      // 5. ORDERBOOK & LIVE TRADES SIMULATION
+      // ----------------------------------------------------------------------
+      function renderOrderbook() {
+        const cfg = assetConfigs[state.asset];
+        const mid = state.basePrice;
+        const step = cfg.step;
+
+        const asksContainer = document.getElementById('asksList');
+        const bidsContainer = document.getElementById('bidsList');
+
+        let asksHtml = '';
+        let askCum = 2.98;
+        for (let i = 10; i >= 1; i--) {
+          const p = mid + i * step * (1 + (i % 2) * 0.5);
+          const size = (0.001 + Math.random() * 0.35).toFixed(3);
+          const depthPct = Math.min(95, 12 + i * 8);
+          asksHtml += `
+            <div class="relative grid grid-cols-3 py-1 px-1.5 rounded-md overflow-hidden">
+              <div class="absolute inset-y-0 right-0 bg-[var(--bear-bg)] pointer-events-none" style="width: ${depthPct}%"></div>
+              <span class="relative z-10 text-[var(--bear-color)] font-semibold">${formatPrice(p)}</span>
+              <span class="relative z-10 text-right text-[var(--text-primary)]">${size}</span>
+              <span class="relative z-10 text-right text-[var(--text-secondary)]">${askCum.toFixed(2)}</span>
+            </div>
+          `;
+          askCum = Math.max(0.15, askCum - 0.08);
+        }
+        asksContainer.innerHTML = asksHtml;
+
+        let bidsHtml = '';
+        let bidCum = 0.07;
+        for (let i = 1; i <= 10; i++) {
+          const p = mid - i * step * (1 + (i % 3) * 0.3);
+          const size = (0.002 + Math.random() * 0.32).toFixed(3);
+          const depthPct = Math.min(95, 10 + i * 7.5);
+          bidsHtml += `
+            <div class="relative grid grid-cols-3 py-1 px-1.5 rounded-md overflow-hidden">
+              <div class="absolute inset-y-0 right-0 bg-[var(--bull-bg)] pointer-events-none" style="width: ${depthPct}%"></div>
+              <span class="relative z-10 text-[var(--bull-color)] font-semibold">${formatPrice(p)}</span>
+              <span class="relative z-10 text-right text-[var(--text-primary)]">${size}</span>
+              <span class="relative z-10 text-right text-[var(--text-secondary)]">${bidCum.toFixed(2)}</span>
+            </div>
+          `;
+          bidCum += 0.05;
+        }
+        bidsContainer.innerHTML = bidsHtml;
+
+        document.getElementById('midMarketPrice').textContent = formatPrice(mid);
+      }
+
+      function renderLiveTrades() {
+        const list = document.getElementById('liveTradesList');
+        const now = new Date();
+        let html = '';
+        for (let i = 0; i < 18; i++) {
+          const isBuy = Math.random() > 0.45;
+          const p = state.basePrice + (Math.random() - 0.5) * assetConfigs[state.asset].step * 4;
+          const amt = (0.005 + Math.random() * 1.4).toFixed(3);
+          const t = new Date(now.getTime() - i * 2400);
+          const timeStr = t.toTimeString().split(' ')[0];
+          html += `
+            <div class="grid grid-cols-3 py-1 px-1.5 rounded-md hover:bg-[var(--bg-surface-elevated)]">
+              <span class="${isBuy ? 'text-[var(--bull-color)]' : 'text-[var(--bear-color)]'} font-semibold">${formatPrice(p)}</span>
+              <span class="text-right text-[var(--text-primary)]">${amt}</span>
+              <span class="text-right text-[var(--text-muted)]">${timeStr}</span>
+            </div>
+          `;
+        }
+        list.innerHTML = html;
+      }
+
+      // ----------------------------------------------------------------------
+      // 6. SWITCH ASSET & CONTROLS
+      // ----------------------------------------------------------------------
+      function selectAsset(assetKey) {
+        if (!assetConfigs[assetKey]) return;
+        state.asset = assetKey;
+        const cfg = assetConfigs[assetKey];
+        state.basePrice = cfg.price;
+
+        // Update UI Header
+        document.getElementById('activePairName').textContent = cfg.pair;
+        document.getElementById('modalPairTitle').textContent = cfg.pair;
+        const priceEl = document.getElementById('mainLivePrice');
+        const changeEl = document.getElementById('mainPriceChange');
+
+        priceEl.textContent = formatPrice(cfg.price);
+        changeEl.textContent = cfg.change;
+
+        if (cfg.bull) {
+          priceEl.className = 'font-mono-num text-2xl sm:text-[26px] font-extrabold tracking-tight text-[var(--bull-color)]';
+          changeEl.className = 'font-mono-num text-xs sm:text-sm font-bold px-2 py-0.5 rounded-lg bg-[var(--bull-bg)] text-[var(--bull-color)]';
+        } else {
+          priceEl.className = 'font-mono-num text-2xl sm:text-[26px] font-extrabold tracking-tight text-[var(--bear-color)]';
+          changeEl.className = 'font-mono-num text-xs sm:text-sm font-bold px-2 py-0.5 rounded-lg bg-[var(--bear-bg)] text-[var(--bear-color)]';
+        }
+
+        document.getElementById('statHigh').textContent = cfg.high;
+        document.getElementById('statLow').textContent = cfg.low;
+        document.getElementById('statTurnover').textContent = cfg.vol;
+        document.getElementById('statOI').textContent = cfg.oi;
+
+        // Update Active Pill
+        document.querySelectorAll('.asset-pill').forEach(btn => {
+          if (btn.getAttribute('data-asset') === assetKey) {
+            btn.className = 'asset-pill active-pill px-3 py-1 rounded-lg text-xs font-bold bg-amber-500/20 text-amber-500 border border-amber-500/40 cursor-pointer';
+          } else {
+            btn.className = 'asset-pill theme-pill px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer';
+          }
+        });
+
+        generateMarketData(cfg.price);
+        drawChart();
+        renderOrderbook();
+        renderLiveTrades();
+      }
+
+      document.querySelectorAll('.asset-pill, .fav-chip').forEach(btn => {
+        btn.addEventListener('click', () => {
+          selectAsset(btn.getAttribute('data-asset'));
+        });
+      });
+
+      // Timeframe Buttons
+      document.querySelectorAll('.tf-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.tf-btn').forEach(b => {
+            b.className = 'tf-btn theme-pill px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer';
+          });
+          btn.className = 'tf-btn active-tf px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-500 text-slate-950 shadow-sm cursor-pointer';
+          state.timeframe = btn.getAttribute('data-tf');
+          generateMarketData(state.basePrice);
+          drawChart();
+        });
+      });
+
+      // Indicator Toggles
+      document.getElementById('toggleEmaBtn').addEventListener('click', function () {
+        state.showEma = !state.showEma;
+        this.classList.toggle('opacity-45', !state.showEma);
+        drawChart();
+      });
+
+      document.getElementById('toggleRsiMacdBtn').addEventListener('click', function () {
+        state.showRsiMacd = !state.showRsiMacd;
+        this.classList.toggle('opacity-45', !state.showRsiMacd);
+        drawChart();
+      });
+
+      document.getElementById('toggleAiLinesBtn').addEventListener('click', function () {
+        state.showAiLines = !state.showAiLines;
+        this.classList.toggle('opacity-45', !state.showAiLines);
+        drawChart();
+      });
+
+      document.getElementById('resetZoomBtn').addEventListener('click', () => {
+        state.hoverIndex = -1;
+        generateMarketData(assetConfigs[state.asset].price);
+        drawChart();
+      });
+
+      // Tabs Orderbook / Trade Live
+      const tabOrderbook = document.getElementById('tabOrderbook');
+      const tabTradeLive = document.getElementById('tabTradeLive');
+      const orderbookView = document.getElementById('orderbookView');
+      const tradeLiveView = document.getElementById('tradeLiveView');
+
+      tabOrderbook.addEventListener('click', () => {
+        tabOrderbook.className = 'px-3 py-1 rounded-lg text-xs font-bold bg-[var(--bg-surface-elevated)] text-[var(--text-primary)] shadow-sm cursor-pointer';
+        tabTradeLive.className = 'px-3 py-1 rounded-lg text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer';
+        orderbookView.classList.remove('hidden');
+        tradeLiveView.classList.add('hidden');
+      });
+
+      tabTradeLive.addEventListener('click', () => {
+        tabTradeLive.className = 'px-3 py-1 rounded-lg text-xs font-bold bg-[var(--bg-surface-elevated)] text-[var(--text-primary)] shadow-sm cursor-pointer';
+        tabOrderbook.className = 'px-3 py-1 rounded-lg text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer';
+        tradeLiveView.classList.remove('hidden');
+        orderbookView.classList.add('hidden');
+      });
+
+      // Modal AI
+      const aiModal = document.getElementById('aiModal');
+      document.getElementById('openAiModalBtn').addEventListener('click', () => {
+        aiModal.classList.remove('hidden');
+        aiModal.classList.add('flex');
+      });
+      document.getElementById('quickAiTrigger').addEventListener('click', () => {
+        aiModal.classList.remove('hidden');
+        aiModal.classList.add('flex');
+      });
+      document.getElementById('closeAiModalBtn').addEventListener('click', () => {
+        aiModal.classList.add('hidden');
+        aiModal.classList.remove('flex');
+      });
+      document.getElementById('applyAiLinesModalBtn').addEventListener('click', () => {
+        state.showAiLines = true;
+        document.getElementById('toggleAiLinesBtn').classList.remove('opacity-45');
+        drawChart();
+        aiModal.classList.add('hidden');
+        aiModal.classList.remove('flex');
+      });
+
+      // ----------------------------------------------------------------------
+      // 7. LIVE CLOCK & REAL-TIME WEBSOCKET TICK SIMULATION
+      // ----------------------------------------------------------------------
+      function updateClock() {
+        const now = new Date();
+        const timeStr = now.toTimeString().split(' ')[0];
+        document.getElementById('liveClock').textContent = `${timeStr} (UTC+7 Lokal)`;
+      }
+
+      setInterval(() => {
+        updateClock();
+
+        // Simulasi pergerakan harga mikro setiap 2 detik
+        const cfg = assetConfigs[state.asset];
+        const delta = (Math.random() - 0.49) * cfg.step * 2.5;
+        state.basePrice = Math.max(cfg.step, state.basePrice + delta);
+
+        const last = state.candles[state.candles.length - 1];
+        if (last) {
+          last.close = state.basePrice;
+          last.high = Math.max(last.high, state.basePrice);
+          last.low = Math.min(last.low, state.basePrice);
+        }
+
+        document.getElementById('mainLivePrice').textContent = formatPrice(state.basePrice);
+        if (state.asset === 'BTC') {
+          document.getElementById('favBtcPrice').textContent = state.basePrice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+
+        renderOrderbook();
+        if (!tradeLiveView.classList.contains('hidden')) {
+          renderLiveTrades();
+        }
+        if (state.hoverIndex === -1) {
+          drawChart();
+        }
+      }, 2000);
+
+      // Inisialisasi Awal
+      generateMarketData(state.basePrice);
+      applyTheme('dark-neon');
+      renderOrderbook();
+      renderLiveTrades();
+      updateClock();
+    })();
+  </script>
+</body>
+</html>
