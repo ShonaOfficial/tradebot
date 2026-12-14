@@ -5,6 +5,8 @@ import type {
   CapitalBotLogEntry,
   CapitalBotPosition,
   CapitalBotState,
+  CapitalBotStrategyPlan,
+  QuantAnalystReport,
   TickerInfo,
 } from '../types/trading';
 import {
@@ -51,6 +53,7 @@ function createInitialState(): CapitalBotState {
           totalScans: typeof parsed.totalScans === 'number' ? parsed.totalScans : 0,
           positions: Array.isArray(parsed.positions) ? parsed.positions : [],
           logs: Array.isArray(parsed.logs) ? parsed.logs.slice(0, 60) : [],
+          activeStrategyPlan: parsed.activeStrategyPlan ?? null,
         };
       }
     }
@@ -356,9 +359,15 @@ export function useCapitalBot(params: {
           }
 
           evaluated.sort((a, b) => b.rankScore - a.rankScore);
-          const qualified = evaluated.filter(
-            (e) => (e.strategy.confluenceScore ?? e.strategy.confidence) >= 62
-          );
+          const qualified = evaluated.filter((e) => {
+            const conf = e.strategy.confluenceScore ?? e.strategy.confidence;
+            const riskDist = Math.abs(e.strategy.entryPrice - e.strategy.stopLoss);
+            const rewardDist = Math.abs(
+              (e.strategy.takeProfit2 || e.strategy.takeProfit1) - e.strategy.entryPrice
+            );
+            const rr = riskDist > 0 ? rewardDist / riskDist : 0;
+            return conf >= 62 && rr >= 1.95;
+          });
 
           for (const item of qualified.slice(0, slotsLeft)) {
             chosenSetups.push({
@@ -977,6 +986,284 @@ export function useCapitalBot(params: {
     };
   }, [botState, livePricesMap]);
 
+  // Clear saved strategy plan banner
+  const clearActiveStrategyPlan = useCallback(() => {
+    setBotState((prev) => ({ ...prev, activeStrategyPlan: null }));
+  }, []);
+
+  // 1-Click Apply from Quant Analyst Report -> Bot Modal (Execute or Wait & See Pause)
+  const applyQuantAnalystReport = useCallback(
+    async (
+      report: QuantAnalystReport
+    ): Promise<{ ok: boolean; mode: 'EXECUTED' | 'PAUSED_WAIT' | 'PLAN_ONLY'; message: string }> => {
+      const now = Date.now();
+      const suggestedLev = Math.max(
+        1,
+        Math.min(
+          20,
+          Math.round((report.suggestedLeverageMin + report.suggestedLeverageMax) / 2) || 5
+        )
+      );
+
+      const strategyPlan: CapitalBotStrategyPlan = {
+        id: report.id,
+        symbol: report.symbol,
+        recommendedBot: report.recommendedBot,
+        recommendedBotLabel: report.recommendedBotLabel,
+        bias: report.bias,
+        sentiment: report.sentiment,
+        entryZoneLow: report.entryZoneLow,
+        entryZoneHigh: report.entryZoneHigh,
+        tp1: report.tp1,
+        tp2: report.tp2,
+        stopLoss: report.stopLoss,
+        riskRewardLabel: report.riskRewardLabel,
+        suggestedLeverage: suggestedLev,
+        gridParams: report.gridParams,
+        dcaParams: report.dcaParams,
+        invalidationSummary:
+          report.invalidationConditions[0] ||
+          report.riskWarnings[0] ||
+          'Hentikan bot bila menembus batas Stop Loss.',
+        appliedAt: now,
+      };
+
+      // Mode 1: WAIT & SEE -> Immediately pause Bot Modal to protect capital
+      if (report.recommendedBot === 'WAIT_AND_SEE' || report.bias === 'WAIT') {
+        setBotState((prev) => ({
+          ...prev,
+          running: false,
+          activeStrategyPlan: strategyPlan,
+          logs: [
+            makeLog(
+              'PROTECT',
+              `Analis AI (${report.symbol}) merekomendasikan WAIT & SEE: Bot Modal dijeda otomatis. ${report.botRationale}`
+            ),
+            ...prev.logs,
+          ].slice(0, 60),
+        }));
+        return {
+          ok: true,
+          mode: 'PAUSED_WAIT',
+          message: `Bot Modal dijeda otomatis sesuai rekomendasi WAIT & SEE untuk ${report.symbol}.`,
+        };
+      }
+
+      // Mode 2: Executable Strategy (LONG / SHORT / GRID / DCA / SNIPER / TREND)
+      const prev = stateRef.current;
+      const activePositions = prev.positions.filter(
+        (p) => p.status === 'OPEN' || p.status === 'PENDING'
+      );
+
+      const hasDuplicate = activePositions.some((p) => p.symbol === report.symbol);
+      if (hasDuplicate) {
+        setBotState((cur) => ({
+          ...cur,
+          activeStrategyPlan: strategyPlan,
+          logs: [
+            makeLog(
+              'INFO',
+              `Rencana ${report.recommendedBotLabel} untuk ${report.symbol} disimpan (posisi ${report.symbol} sudah aktif di Bot Modal).`
+            ),
+            ...cur.logs,
+          ].slice(0, 60),
+        }));
+        return {
+          ok: true,
+          mode: 'PLAN_ONLY',
+          message: `Rencana ${report.recommendedBotLabel} tersimpan; posisi ${report.symbol} sudah aktif di Bot Modal.`,
+        };
+      }
+
+      let baseCash = prev.cashBalanceUsdt;
+      let nextInitialCapital = prev.initialCapitalUsdt;
+      if (baseCash < MIN_TRADE_MARGIN_USDT && activePositions.length === 0) {
+        baseCash = Math.max(50, prev.initialCapitalUsdt || 50);
+        nextInitialCapital = baseCash;
+      }
+
+      if (baseCash < MIN_TRADE_MARGIN_USDT) {
+        setBotState((cur) => ({
+          ...cur,
+          activeStrategyPlan: strategyPlan,
+          logs: [
+            makeLog(
+              'INFO',
+              `Rencana ${report.recommendedBotLabel} (${report.symbol}) disimpan, namun kas tersedia ($${baseCash.toFixed(2)}) di bawah minimum margin $${MIN_TRADE_MARGIN_USDT}.`
+            ),
+            ...cur.logs,
+          ].slice(0, 60),
+        }));
+        return {
+          ok: false,
+          mode: 'PLAN_ONLY',
+          message: `Kas Bot Modal ($${baseCash.toFixed(2)}) belum cukup untuk entry baru (min $${MIN_TRADE_MARGIN_USDT}). Rencana strategi tetap disimpan.`,
+        };
+      }
+
+      const side: 'LONG' | 'SHORT' = report.bias === 'SHORT' ? 'SHORT' : 'LONG';
+      const livePx = livePricesRef.current[`linear:${report.symbol}`] || report.currentPrice;
+      const midZone =
+        report.entryZoneLow && report.entryZoneHigh
+          ? report.recommendedBot === 'AI_GRID_BOT'
+            ? report.entryZoneLow
+            : (report.entryZoneLow + report.entryZoneHigh) / 2
+          : livePx;
+      let entryPrice = midZone > 0 ? midZone : livePx;
+      if (livePx > 0) {
+        if (side === 'LONG' && entryPrice > livePx * 1.002) entryPrice = livePx;
+        if (side === 'SHORT' && entryPrice < livePx * 0.998) entryPrice = livePx;
+      }
+
+      const rawStopLoss =
+        report.stopLoss && report.stopLoss > 0
+          ? report.stopLoss
+          : side === 'LONG'
+            ? entryPrice * 0.975
+            : entryPrice * 1.025;
+
+      const slDistPct = Math.abs(entryPrice - rawStopLoss) / Math.max(entryPrice, 1e-8);
+      const maxSafeLevBySl = slDistPct > 0 ? Math.floor(0.55 / slDistPct) : suggestedLev;
+      const leverage = Math.max(
+        2,
+        Math.min(20, Math.min(suggestedLev, Math.max(2, maxSafeLevBySl)))
+      );
+
+      const liqPrice =
+        side === 'LONG'
+          ? entryPrice * (1 - 1 / leverage + 0.00555)
+          : entryPrice * (1 + 1 / leverage - 0.00555);
+
+      let safeStopLoss = rawStopLoss;
+      if (side === 'LONG') {
+        const safeFloor = liqPrice + (entryPrice - liqPrice) * 0.22;
+        if (safeStopLoss <= safeFloor) safeStopLoss = safeFloor;
+        if (safeStopLoss >= entryPrice) safeStopLoss = entryPrice * 0.985;
+      } else {
+        const safeCeil = liqPrice - (liqPrice - entryPrice) * 0.22;
+        if (safeStopLoss >= safeCeil) safeStopLoss = safeCeil;
+        if (safeStopLoss <= entryPrice) safeStopLoss = entryPrice * 1.015;
+      }
+
+      const riskUnit = Math.abs(entryPrice - safeStopLoss);
+      const tp1 =
+        report.tp1 && ((side === 'LONG' && report.tp1 > entryPrice) || (side === 'SHORT' && report.tp1 < entryPrice))
+          ? report.tp1
+          : side === 'LONG'
+            ? entryPrice + riskUnit * 2.0
+            : entryPrice - riskUnit * 2.0;
+      const tp2 =
+        report.tp2 && ((side === 'LONG' && report.tp2 > tp1) || (side === 'SHORT' && report.tp2 < tp1))
+          ? report.tp2
+          : side === 'LONG'
+            ? entryPrice + riskUnit * 3.0
+            : entryPrice - riskUnit * 3.0;
+      const tp3 = side === 'LONG' ? entryPrice + riskUnit * 4.2 : entryPrice - riskUnit * 4.2;
+
+      const slotsLeft = Math.max(1, MAX_CONCURRENT_POSITIONS - activePositions.length);
+      const frac = slotsLeft >= 3 ? 0.34 : slotsLeft === 2 ? 0.48 : 0.8;
+      const marginUsdt = Math.min(
+        baseCash,
+        Math.max(MIN_TRADE_MARGIN_USDT, Math.floor(baseCash * frac * 100) / 100)
+      );
+
+      const isWaitingLimit =
+        livePx > 0 &&
+        ((side === 'LONG' && entryPrice < livePx * 0.9985) ||
+          (side === 'SHORT' && entryPrice > livePx * 1.0015));
+      const initialStatus: 'PENDING' | 'OPEN' = isWaitingLimit ? 'PENDING' : 'OPEN';
+      const executionRole: 'MAKER' | 'TAKER' = isWaitingLimit ? 'MAKER' : 'TAKER';
+
+      const feeRes = await fetchBybitFeeRate('linear', report.symbol).catch(() => null);
+      const defaultRates = getBybitDefaultFeeRates('linear');
+      const makerFeeRate =
+        feeRes?.ok && feeRes.feeRate ? feeRes.feeRate.makerFeeRate : defaultRates.makerFeeRate;
+      const takerFeeRate =
+        feeRes?.ok && feeRes.feeRate ? feeRes.feeRate.takerFeeRate : defaultRates.takerFeeRate;
+
+      const notional = marginUsdt * leverage;
+      const quantity = entryPrice > 0 ? notional / entryPrice : 0;
+      const openFeeUsdt = calcOpenFeeUsdt(
+        entryPrice,
+        quantity,
+        executionRole,
+        makerFeeRate,
+        takerFeeRate
+      );
+
+      const strategyShortTag: Record<QuantAnalystReport['recommendedBot'], string> = {
+        AI_GRID_BOT: 'AI Grid Bot',
+        AI_DCA_MARTINGALE: 'AI DCA Bot',
+        NEWS_SNIPER_SCALP: 'News Sniper',
+        TREND_BREAKOUT: 'Trend Breakout',
+        WAIT_AND_SEE: 'Wait & See',
+      };
+
+      const pos: CapitalBotPosition = {
+        id: `cbot-qa-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        symbol: report.symbol,
+        category: 'linear',
+        interval: BOT_INTERVAL,
+        side,
+        leverage,
+        marginUsdt,
+        quantity,
+        entryPrice,
+        stopLoss: safeStopLoss,
+        initialStopLoss: safeStopLoss,
+        takeProfit1: tp1,
+        takeProfit2: tp2,
+        takeProfit3: tp3,
+        liqPrice,
+        executionRole,
+        makerFeeRate,
+        takerFeeRate,
+        openFeeUsdt,
+        status: initialStatus,
+        confidence: Math.min(94, Math.max(70, Math.round(62 + report.riskRewardRatio * 9))),
+        setupName: report.recommendedBotLabel,
+        strategyTag: strategyShortTag[report.recommendedBot],
+        botReason: `${report.botRationale} (${report.sentiment} · R:R ${report.riskRewardLabel})`,
+        leverageReason: report.leverageNote || `Saran Analis AI ${report.suggestedLeverageMin}x–${report.suggestedLeverageMax}x (terkunci aman di dalam likuidasi).`,
+        createdAt: now,
+        filledAt: initialStatus === 'OPEN' ? now : undefined,
+      };
+
+      setBotState((cur) => {
+        const curCash =
+          cur.cashBalanceUsdt < MIN_TRADE_MARGIN_USDT && activePositions.length === 0
+            ? baseCash
+            : cur.cashBalanceUsdt;
+        return {
+          ...cur,
+          running: true,
+          initialCapitalUsdt: nextInitialCapital,
+          cashBalanceUsdt: Math.max(0, Number((curCash - marginUsdt).toFixed(4))),
+          startedAt: cur.startedAt ?? now,
+          activeStrategyPlan: strategyPlan,
+          positions: [pos, ...cur.positions].slice(0, 60),
+          logs: [
+            makeLog(
+              'ENTRY',
+              `[Analis AI · ${strategyShortTag[report.recommendedBot]}] ${initialStatus === 'OPEN' ? 'Buka' : 'Antre Limit'} ${pos.symbol} ${pos.side} ${pos.leverage}x · Modal $${pos.marginUsdt.toFixed(2)} di ${formatPrice(pos.entryPrice)} (SL ${formatPrice(pos.stopLoss)} · TP2 ${formatPrice(pos.takeProfit2)} · R:R ${report.riskRewardLabel}).`
+            ),
+            ...cur.logs,
+          ].slice(0, 60),
+        };
+      });
+
+      if (soundEnabled) {
+        playAlertChime('TARGET');
+      }
+      return {
+        ok: true,
+        mode: 'EXECUTED',
+        message: `${pos.symbol} ${pos.side} ${pos.leverage}x (${strategyShortTag[report.recommendedBot]}) diterapkan ke Bot Modal dengan margin $${pos.marginUsdt.toFixed(2)}.`,
+      };
+    },
+    [soundEnabled]
+  );
+
   return {
     botState,
     metrics,
@@ -986,5 +1273,7 @@ export function useCapitalBot(params: {
     runManualScan: () => void runAutonomousFuturesScan({ forceImmediate: true }),
     closePositionManually,
     resetBotWallet,
+    applyQuantAnalystReport,
+    clearActiveStrategyPlan,
   };
 }

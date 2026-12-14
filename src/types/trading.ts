@@ -424,6 +424,7 @@ export interface CapitalBotPosition {
   tp1Reached?: boolean;
   confidence: number;
   setupName: string;
+  strategyTag?: string;
   botReason: string;
   leverageReason: string;
   createdAt: number;
@@ -439,6 +440,111 @@ export interface CapitalBotLogEntry {
   message: string;
 }
 
+export type QuantBotRecommendationType =
+  | 'AI_GRID_BOT'
+  | 'AI_DCA_MARTINGALE'
+  | 'NEWS_SNIPER_SCALP'
+  | 'TREND_BREAKOUT'
+  | 'WAIT_AND_SEE';
+
+export type QuantMarketCondition =
+  | 'UPTREND'
+  | 'DOWNTREND'
+  | 'SIDEWAYS_RANGING'
+  | 'EXTREME_VOLATILITY';
+
+export interface QuantAnalystTimeframeLevel {
+  timeframe: '1H' | '4H' | '1D';
+  support: number | null;
+  resistance: number | null;
+  note: string;
+}
+
+export interface QuantAnalystSource {
+  title: string;
+  url: string;
+  domain: string;
+}
+
+export interface QuantAnalystReport {
+  id: string;
+  symbol: string;
+  category: BybitCategory;
+  createdAt: number;
+  hasChartImage: boolean;
+  chartPriorityNote?: string;
+  // 1. Berita Global & Sentimen Makro (24-72 Jam Terakhir)
+  macroNews: string[];
+  coinNews: string[];
+  sentiment: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  sentimentReason: string;
+  sources: QuantAnalystSource[];
+  // 2. Analisis Teknikal & Struktur Pasar
+  currentPrice: number;
+  priceSource: string;
+  marketCondition: QuantMarketCondition;
+  marketStructureSummary: string;
+  keyLevels: QuantAnalystTimeframeLevel[];
+  // 3. Rekomendasi Jenis Bot AI & Strategi Eksekusi
+  recommendedBot: QuantBotRecommendationType;
+  recommendedBotLabel: string;
+  botRationale: string;
+  gridParams?: {
+    lowerPrice: number;
+    upperPrice: number;
+    gridCount: number;
+  };
+  dcaParams?: {
+    stepPct: number;
+    safetyOrders: number;
+    maxDropLimitPct: number;
+  };
+  // 4. Skenario Trading (Jika Entry)
+  bias: 'LONG' | 'SHORT' | 'GRID' | 'WAIT';
+  entryZoneLow: number | null;
+  entryZoneHigh: number | null;
+  tp1: number | null;
+  tp2: number | null;
+  stopLoss: number | null;
+  riskRewardRatio: number;
+  riskRewardLabel: string;
+  suggestedLeverageMin: number;
+  suggestedLeverageMax: number;
+  leverageNote: string;
+  isExecutable: boolean;
+  // 5. Invalidasi & Peringatan Risiko
+  invalidationConditions: string[];
+  riskWarnings: string[];
+}
+
+export interface CapitalBotStrategyPlan {
+  id: string;
+  symbol: string;
+  recommendedBot: QuantBotRecommendationType;
+  recommendedBotLabel: string;
+  bias: 'LONG' | 'SHORT' | 'GRID' | 'WAIT';
+  sentiment: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  entryZoneLow: number | null;
+  entryZoneHigh: number | null;
+  tp1: number | null;
+  tp2: number | null;
+  stopLoss: number | null;
+  riskRewardLabel: string;
+  suggestedLeverage: number;
+  gridParams?: {
+    lowerPrice: number;
+    upperPrice: number;
+    gridCount: number;
+  };
+  dcaParams?: {
+    stepPct: number;
+    safetyOrders: number;
+    maxDropLimitPct: number;
+  };
+  invalidationSummary: string;
+  appliedAt: number;
+}
+
 export interface CapitalBotState {
   running: boolean;
   initialCapitalUsdt: number;
@@ -448,5 +554,6 @@ export interface CapitalBotState {
   totalScans: number;
   positions: CapitalBotPosition[];
   logs: CapitalBotLogEntry[];
+  activeStrategyPlan?: CapitalBotStrategyPlan | null;
 }
 

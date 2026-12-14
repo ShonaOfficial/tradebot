@@ -422,7 +422,7 @@ const STATE_COOKIE_BASE = {
 export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '8mb' }));
   app.use(cookieParser());
 
   // 0a. Google OAuth 2.0 Authorization URL (Popup flow with PKCE + browser-bound CSRF nonce)
@@ -1486,7 +1486,7 @@ INSTRUKSI PENELITIAN & PENENTUAN ENTRY PRESISI:
         contents: prompt,
         config: {
           systemInstruction:
-            'Anda adalah analis kuantitatif dan spesialis orderflow institusional untuk pasar Bybit. Sebelum menentukan entry, Anda wajib meneliti semua timeframe (1m sampai 1D), membaca dinding likuiditas orderbook, dan memverifikasi volume/OBV/taker flow. Anda tidak pernah menebak harga secara acak; jika bukti belum selaras, Anda memilih WAIT.',
+            'Anda adalah Senior Crypto Quantitative Analyst, Macroeconomist, & Algorithmic Trading Strategist. Sebelum menentukan entry, Anda wajib meneliti semua timeframe (1m sampai 1D), membaca dinding likuiditas orderbook, memverifikasi volume/OBV/taker flow, dan menilai sentimen makro global. Anda ketat pada Risk Management (minimal Risk-to-Reward 1:2); jika bukti belum selaras atau risiko tinggi, Anda wajib memilih WAIT.',
           thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
           responseMimeType: 'application/json',
           responseSchema: {
@@ -2640,6 +2640,595 @@ Untuk setiap pilihan, sebutkan arah (LONG, SHORT, atau PANTAU), katalis singkat,
       res.status(500).json({
         ok: false,
         error: err?.message || 'Gagal menjalankan AI Screener',
+      });
+    }
+  });
+
+  // =========================================================================
+  // Senior Crypto Quantitative Analyst, Macroeconomist & Bot Strategist
+  // Live Google Search Grounding (24-72h) + Real Bybit MTF Data + Chart Vision
+  // =========================================================================
+  app.post('/api/ai/quant-analyst', async (req, res) => {
+    try {
+      const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+      if (!apiKey) {
+        res.status(503).json({
+          ok: false,
+          error:
+            'GEMINI_API_KEY belum terpasang di server. Konfigurasi kunci API Gemini terlebih dahulu untuk menjalankan Analis AI dengan Google Search real-time.',
+        });
+        return;
+      }
+
+      const rawSymbolInput = String(req.body?.symbol || 'BTCUSDT')
+        .toUpperCase()
+        .replace(/[^A-Z0-9/-]/g, '')
+        .trim();
+      const cleanedNoSlash = rawSymbolInput.replace('/', '');
+      const normalizedSymbol =
+        cleanedNoSlash.length >= 2 &&
+        !cleanedNoSlash.endsWith('USDT') &&
+        !cleanedNoSlash.endsWith('USDC') &&
+        !cleanedNoSlash.endsWith('USD')
+          ? `${cleanedNoSlash}USDT`
+          : sanitizeSymbol(cleanedNoSlash || 'BTCUSDT');
+      const marketCat = sanitizeCategory(req.body?.category || 'linear');
+      const baseCoin = normalizedSymbol
+        .replace(/PERP$/i, '')
+        .replace(/(USDT|USDC|USD)$/i, '') || 'BTC';
+      const userNotes = String(req.body?.userNotes || '').trim().slice(0, 800);
+      const clientPrice = Number(req.body?.clientPrice) || 0;
+
+      const rawBase64 = typeof req.body?.chartImageBase64 === 'string'
+        ? req.body.chartImageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').trim()
+        : '';
+      const rawMime = typeof req.body?.chartImageMimeType === 'string'
+        ? req.body.chartImageMimeType.trim().toLowerCase()
+        : 'image/jpeg';
+      const allowedMimes = new Set(['image/png', 'image/jpeg', 'image/webp']);
+      const hasChartImage = rawBase64.length > 100 && rawBase64.length <= 7_500_000;
+      const chartMime = allowedMimes.has(rawMime) ? rawMime : 'image/jpeg';
+
+      // Stage 1: Fetch real Bybit live market snapshot (1H, 4H, 1D) AND real Google Search web grounding in parallel
+      const bybitDataPromise = (async () => {
+        try {
+          const bybitCat = marketCat === 'spot' ? 'spot' : 'linear';
+          const [tickerRes, k1hRes, k4hRes, k1dRes, bybitAnn] = await Promise.allSettled([
+            fetchBybitPublic(`/v5/market/tickers?category=${bybitCat}&symbol=${encodeURIComponent(normalizedSymbol)}`),
+            fetchBybitPublic(`/v5/market/kline?category=${bybitCat}&symbol=${encodeURIComponent(normalizedSymbol)}&interval=60&limit=90`),
+            fetchBybitPublic(`/v5/market/kline?category=${bybitCat}&symbol=${encodeURIComponent(normalizedSymbol)}&interval=240&limit=90`),
+            fetchBybitPublic(`/v5/market/kline?category=${bybitCat}&symbol=${encodeURIComponent(normalizedSymbol)}&interval=D&limit=90`),
+            fetchBybitOfficialAnnouncements(baseCoin),
+          ]);
+
+          const tickerItem =
+            tickerRes.status === 'fulfilled' && Array.isArray(tickerRes.value?.list)
+              ? tickerRes.value.list[0]
+              : null;
+
+          const parseKlines = (settled: PromiseSettledResult<any>): Candle[] => {
+            if (settled.status !== 'fulfilled' || !Array.isArray(settled.value?.list)) return [];
+            return settled.value.list
+              .map((row: string[]) => ({
+                time: Math.floor(Number(row[0]) / 1000),
+                open: Number(row[1]),
+                high: Number(row[2]),
+                low: Number(row[3]),
+                close: Number(row[4]),
+                volume: Number(row[5]),
+              }))
+              .filter((c: Candle) => c.close > 0)
+              .reverse();
+          };
+
+          const summarizeTf = (label: '1H' | '4H' | '1D', list: Candle[]) => {
+            if (list.length < 15) return null;
+            const snap = computeIndicatorSnapshot(list);
+            const recent = list.slice(-30);
+            const support = Math.min(...recent.map((c) => c.low));
+            const resistance = Math.max(...recent.map((c) => c.high));
+            const last = list[list.length - 1];
+            const ema20 = snap.ema20;
+            const ema50 = snap.ema50;
+            const trend =
+              ema20 && ema50
+                ? last.close > ema20 && ema20 > ema50
+                  ? 'UPTREND'
+                  : last.close < ema20 && ema20 < ema50
+                    ? 'DOWNTREND'
+                    : 'SIDEWAYS'
+                : 'SIDEWAYS';
+            return {
+              timeframe: label,
+              lastClose: last.close,
+              support,
+              resistance,
+              ema20: snap.ema20,
+              ema50: snap.ema50,
+              ema200: snap.ema200,
+              rsi14: snap.rsi14,
+              atr14: snap.atr14,
+              trend,
+            };
+          };
+
+          const tf1h = summarizeTf('1H', parseKlines(k1hRes));
+          const tf4h = summarizeTf('4H', parseKlines(k4hRes));
+          const tf1d = summarizeTf('1D', parseKlines(k1dRes));
+          const bybitPrice = Number(tickerItem?.lastPrice) || tf1h?.lastClose || clientPrice || 0;
+
+          return {
+            foundOnBybit: bybitPrice > 0 && Boolean(tickerItem),
+            lastPrice: bybitPrice,
+            price24hPcnt: tickerItem ? Number(tickerItem.price24hPcnt || 0) * 100 : null,
+            high24h: tickerItem ? Number(tickerItem.highPrice24h || 0) : null,
+            low24h: tickerItem ? Number(tickerItem.lowPrice24h || 0) : null,
+            turnover24h: tickerItem ? Number(tickerItem.turnover24h || 0) : null,
+            fundingRate: tickerItem?.fundingRate != null ? Number(tickerItem.fundingRate) : null,
+            openInterestValue: tickerItem?.openInterestValue != null ? Number(tickerItem.openInterestValue) : null,
+            timeframes: [tf1h, tf4h, tf1d].filter(Boolean),
+            bybitHeadlines: bybitAnn.status === 'fulfilled' ? bybitAnn.value.headlines : [],
+            bybitSummaryLines: bybitAnn.status === 'fulfilled' ? bybitAnn.value.summaryLines : [],
+          };
+        } catch {
+          return {
+            foundOnBybit: false,
+            lastPrice: clientPrice,
+            price24hPcnt: null,
+            high24h: null,
+            low24h: null,
+            turnover24h: null,
+            fundingRate: null,
+            openInterestValue: null,
+            timeframes: [],
+            bybitHeadlines: [] as AINewsHeadline[],
+            bybitSummaryLines: [] as string[],
+          };
+        }
+      })();
+
+      const googleSearchPromise = (async () => {
+        const searchPrompt = `Lakukan pencarian Google Search real-time untuk analisis kripto ${baseCoin} (${normalizedSymbol}) dalam 24-72 JAM TERAKHIR:
+1. Harga real-time terbaru ${baseCoin}/USDT hari ini dan sentimen pasar kripto terkini (Fear & Greed, arus dana pasar).
+2. Berita makroekonomi global 24-72 jam terakhir yang berdampak ke kripto: kebijakan The Fed/suku bunga/FOMC, data inflasi CPI/PPI/PCE, aliran masuk/keluar ETF Spot BTC/ETH, regulasi kripto (SEC/global), ketegangan geopolitik, atau jadwal rilis data ekonomi besar terdekat.
+3. Berita spesifik koin ${baseCoin} dalam 24-72 jam terakhir: listing/delisting bursa besar, jadwal token unlock, upgrade protokol/mainnet, kemitraan besar, atau aktivitas whale & likuidasi besar.
+
+Rangkum secara faktual, padat, dan objektif dengan angka & waktu nyata dalam Bahasa Indonesia. Jangan pernah mengarang data yang tidak ditemukan.`;
+
+        const searchRes = await generateContentWithRetry(
+          {
+            model: 'gemini-4-hydrogen',
+            contents: searchPrompt,
+            config: {
+              tools: [{ googleSearch: {} }],
+            },
+          },
+          2
+        );
+
+        const groundedText = (searchRes.text ?? '').trim();
+        const rawChunks = searchRes.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+        const sources: { title: string; url: string; domain: string }[] = [];
+        const seenUrls = new Set<string>();
+
+        for (const chunk of rawChunks) {
+          const web = (chunk as any)?.web;
+          const uri = typeof web?.uri === 'string' ? web.uri : '';
+          const title = typeof web?.title === 'string' ? web.title.trim() : '';
+          if (!uri || !title || seenUrls.has(uri)) continue;
+          seenUrls.add(uri);
+          let domain = 'Web';
+          try {
+            domain = new URL(uri).hostname.replace(/^www\./, '');
+          } catch {
+            domain = 'Web';
+          }
+          sources.push({ title, url: uri, domain });
+          if (sources.length >= 8) break;
+        }
+
+        return { groundedText, sources };
+      })();
+
+      const [bybitData, searchData] = await Promise.all([bybitDataPromise, googleSearchPromise]);
+
+      // Merge verified sources (Google Search + Bybit official)
+      const mergedSources: { title: string; url: string; domain: string }[] = [...searchData.sources];
+      const seenSourceUrls = new Set(mergedSources.map((s) => s.url));
+      for (const bh of bybitData.bybitHeadlines) {
+        if (bh.url && !seenSourceUrls.has(bh.url)) {
+          seenSourceUrls.add(bh.url);
+          mergedSources.push({ title: bh.title, url: bh.url, domain: 'bybit.com' });
+        }
+      }
+
+      const analysisPromptText = `
+TARGET KOIN / PAIR: ${normalizedSymbol} (Base: ${baseCoin}, Kategori: ${marketCat === 'spot' ? 'Spot' : 'Perpetual Futures'})
+WAKTU ANALISIS (UTC): ${new Date().toISOString()}
+GAMBAR CHART DIUNGGAH: ${hasChartImage ? 'YA — WAJIB PRIORITASKAN PEMBACAAN STRUKTUR HARGA, SUPPORT/RESISTANCE, TREN, DAN POLA DARI GAMBAR CHART TERLAMPIR, LALU PADUKAN DENGAN BERITA GLOBAL TERBARU.' : 'TIDAK — Gunakan data teknikal real-time Bybit & data Google Search di bawah.'}
+${userNotes ? `CATATAN / PERTANYAAN PENGGUNA: ${userNotes}` : ''}
+
+=== HASIL PENCARIAN WEB REAL-TIME (GOOGLE SEARCH 24–72 JAM TERAKHIR) ===
+${searchData.groundedText || 'Tidak ada hasil pencarian tambahan.'}
+
+=== DATA PASAR LIVE BYBIT (${bybitData.foundOnBybit ? 'TERVERIFIKASI LIVE' : 'DATA PARSIAL / KUSTOM'}) ===
+- Harga Live Bybit: ${bybitData.lastPrice > 0 ? bybitData.lastPrice : 'Gunakan harga terbaru dari gambar chart / hasil Google Search'}
+- Perubahan 24j: ${bybitData.price24hPcnt != null ? `${bybitData.price24hPcnt.toFixed(2)}%` : 'N/A'} | High 24j: ${bybitData.high24h ?? 'N/A'} | Low 24j: ${bybitData.low24h ?? 'N/A'}
+- Turnover 24j: ${bybitData.turnover24h != null ? `$${Math.round(bybitData.turnover24h).toLocaleString('en-US')}` : 'N/A'}
+- Funding Rate: ${bybitData.fundingRate != null ? `${(bybitData.fundingRate * 100).toFixed(4)}%` : 'N/A'} | Open Interest: ${bybitData.openInterestValue != null ? `$${Math.round(bybitData.openInterestValue).toLocaleString('en-US')}` : 'N/A'}
+- Ringkasan Teknikal Multi-Timeframe (1H / 4H / 1D):
+${JSON.stringify(bybitData.timeframes)}
+- Pengumuman Resmi Bybit Terkait:
+${bybitData.bybitSummaryLines.length > 0 ? bybitData.bybitSummaryLines.join('\n') : 'Tidak ada pengumuman spesifik baru.'}
+
+ATURAN WAJIB PENGISIAN 5 BAGIAN (JANGAN MENGARANG DATA):
+1. BERITA GLOBAL & SENTIMEN MAKRO (24–72 Jam Terakhir):
+   - "macroNews": 2–4 poin ringkas berita makroekonomi berdampak ke kripto (The Fed/suku bunga, CPI/PPI, aliran ETF, regulasi, geopolitik) berdasarkan hasil Google Search di atas.
+   - "coinNews": 2–3 poin ringkas berita spesifik koin ${baseCoin} (listing, unlock token, upgrade, whale). Jika tidak ada berita spesifik besar dalam 72 jam terakhir, nyatakan jujur bahwa tidak ada katalis khusus dan pergerakan mengikuti beta BTC/makro.
+   - "sentiment": "BULLISH", "BEARISH", atau "NEUTRAL" + "sentimentReason" 1 kalimat tajam.
+2. ANALISIS TEKNIKAL & STRUKTUR PASAR:
+   - "currentPrice": angka harga terbaru yang akurat (prioritaskan harga live Bybit atau harga terakhir yang terbaca jelas di chart unggahan).
+   - "marketCondition": tepat salah satu dari "UPTREND", "DOWNTREND", "SIDEWAYS_RANGING", atau "EXTREME_VOLATILITY".
+   - "marketStructureSummary": 2–3 kalimat padat tentang struktur pasar (dan struktur gambar chart jika diunggah).
+   - "keyLevels": tepat 3 item untuk timeframe "1H", "4H", dan "1D" berisi support, resistance, dan catatan singkat.
+3. REKOMENDASI JENIS BOT AI & STRATEGI EKSEKUSI:
+   Pilih TEPAT 1 metode yang paling aman & efektif untuk kondisi pasar saat ini:
+   - Sideways/Ranging -> "AI_GRID_BOT" (label: "AI Grid Bot") + WAJIB isi "gridLowerPrice", "gridUpperPrice", "gridCount" (misal 15–40 grid).
+   - Koreksi Ringan di Tren Naik -> "AI_DCA_MARTINGALE" (label: "AI DCA / Martingale Bot") + WAJIB isi "dcaStepPct" (misal 1.5–3%), "dcaSafetyOrders" (misal 3–5), "dcaMaxDropLimitPct" (misal 8–12%).
+   - Ada Event / Berita Besar -> "NEWS_SNIPER_SCALP" (label: "Sentiment / News Sniper (SL Ketat)").
+   - Tren Sangat Kuat (Breakout) -> "TREND_BREAKOUT" (label: "Manual Futures/Spot atau Hybrid Webhook Bot (Trend Following)").
+   - Risiko Terlalu Tinggi / Tidak Jelas / R:R < 1:2 -> "WAIT_AND_SEE" (label: "Matikan Bot / Wait & See").
+   - "botRationale": 1–2 kalimat tajam alasan mengapa metode ini paling aman & efektif saat ini.
+4. SKENARIO TRADING (JIKA ENTRY):
+   - "bias": "LONG", "SHORT", "GRID", atau "WAIT". (Jika Spot, dilarang SHORT).
+   - MANAJEMEN RISIKO KETAT: Minimal Risk-to-Reward Ratio 1:2 (riskRewardRatio >= 2.0) dihitung dari titik tengah Zona Entry ke TP2 (atau TP1) dibanding jarak ke Stop Loss!
+   - Jika tidak ditemukan skenario realistis dengan R:R >= 1:2 atau pasar terlalu berisiko/tidak jelas, WAJIB pilih bias = "WAIT" dan recommendedBot = "WAIT_AND_SEE".
+   - Untuk LONG: stopLoss < entryZoneLow <= entryZoneHigh < tp1 < tp2.
+   - Untuk SHORT: tp2 < tp1 < entryZoneLow <= entryZoneHigh < stopLoss.
+   - Untuk GRID: entryZoneLow = batas beli bawah grid, entryZoneHigh = batas jual atas grid, tp1 = median/target atas, tp2 = batas atas grid, stopLoss = harga Stop Bot di bawah batas bawah grid.
+   - "suggestedLeverageMin" & "suggestedLeverageMax": batas aman sesuai volatilitas (misal 3–5x untuk volatil atau 5–10x untuk tren rapi; 1–1x jika WAIT atau Spot).
+5. INVALIDASI & PERINGATAN RISIKO:
+   - "invalidationConditions": 2–3 kondisi pasti yang membatalkan analisa (contoh: penutupan candle 4H di bawah support X, atau jadwal rilis data ekonomi CPI/FOMC).
+   - "riskWarnings": 2–3 peringatan risiko paling relevan saat ini.
+
+GAYA BAHASA: Bahasa Indonesia ringkas, tajam, objektif, langsung ke inti tanpa basa-basi.
+`;
+
+      const contentsPayload: any = hasChartImage
+        ? {
+            parts: [
+              {
+                inlineData: {
+                  mimeType: chartMime,
+                  data: rawBase64,
+                },
+              },
+              { text: analysisPromptText },
+            ],
+          }
+        : analysisPromptText;
+
+      const synthRes = await generateContentWithRetry(
+        {
+          model: 'gemini-4-hydrogen',
+          contents: contentsPayload,
+          config: {
+            systemInstruction:
+              'Kamu adalah Senior Crypto Quantitative Analyst, Macroeconomist, & Algorithmic Trading Strategist. Analisis pasar kripto secara objektif berdasarkan data real-time & berita global terlampir tanpa pernah mengarang data. Bersikaplah realistis dan ketat pada Risk Management (minimal Risk-to-Reward Ratio 1:2); jika pasar terlalu berisiko atau tidak jelas, wajib sarankan WAIT & SEE. Jika gambar chart terlampir, prioritaskan pembacaan struktur harga dari gambar tersebut lalu padukan dengan berita global terbaru. Gunakan bahasa Indonesia yang ringkas, tajam, dan mudah dibaca di layar HP maupun PC.',
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                chartPriorityNote: {
+                  type: Type.STRING,
+                  description: 'Ringkasan struktur yang terbaca langsung dari gambar chart jika diunggah, atau string kosong',
+                },
+                macroNews: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                coinNews: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                sentiment: {
+                  type: Type.STRING,
+                  description: 'BULLISH, BEARISH, atau NEUTRAL',
+                },
+                sentimentReason: { type: Type.STRING },
+                currentPrice: { type: Type.NUMBER },
+                marketCondition: {
+                  type: Type.STRING,
+                  description: 'UPTREND, DOWNTREND, SIDEWAYS_RANGING, atau EXTREME_VOLATILITY',
+                },
+                marketStructureSummary: { type: Type.STRING },
+                keyLevels: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      timeframe: { type: Type.STRING, description: '1H, 4H, atau 1D' },
+                      support: { type: Type.NUMBER },
+                      resistance: { type: Type.NUMBER },
+                      note: { type: Type.STRING },
+                    },
+                    required: ['timeframe', 'support', 'resistance', 'note'],
+                  },
+                },
+                recommendedBot: {
+                  type: Type.STRING,
+                  description:
+                    'AI_GRID_BOT, AI_DCA_MARTINGALE, NEWS_SNIPER_SCALP, TREND_BREAKOUT, atau WAIT_AND_SEE',
+                },
+                recommendedBotLabel: { type: Type.STRING },
+                botRationale: { type: Type.STRING },
+                gridLowerPrice: { type: Type.NUMBER },
+                gridUpperPrice: { type: Type.NUMBER },
+                gridCount: { type: Type.NUMBER },
+                dcaStepPct: { type: Type.NUMBER },
+                dcaSafetyOrders: { type: Type.NUMBER },
+                dcaMaxDropLimitPct: { type: Type.NUMBER },
+                bias: { type: Type.STRING, description: 'LONG, SHORT, GRID, atau WAIT' },
+                entryZoneLow: { type: Type.NUMBER },
+                entryZoneHigh: { type: Type.NUMBER },
+                tp1: { type: Type.NUMBER },
+                tp2: { type: Type.NUMBER },
+                stopLoss: { type: Type.NUMBER },
+                riskRewardRatio: { type: Type.NUMBER },
+                suggestedLeverageMin: { type: Type.NUMBER },
+                suggestedLeverageMax: { type: Type.NUMBER },
+                leverageNote: { type: Type.STRING },
+                invalidationConditions: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                riskWarnings: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+              },
+              required: [
+                'macroNews',
+                'coinNews',
+                'sentiment',
+                'sentimentReason',
+                'currentPrice',
+                'marketCondition',
+                'marketStructureSummary',
+                'keyLevels',
+                'recommendedBot',
+                'recommendedBotLabel',
+                'botRationale',
+                'bias',
+                'riskRewardRatio',
+                'suggestedLeverageMin',
+                'suggestedLeverageMax',
+                'leverageNote',
+                'invalidationConditions',
+                'riskWarnings',
+              ],
+            },
+          },
+        },
+        2
+      );
+
+      const parsed = JSON.parse((synthRes.text ?? '{}').trim());
+
+      const finalCurrentPrice =
+        bybitData.lastPrice > 0
+          ? bybitData.lastPrice
+          : Number(parsed.currentPrice) > 0
+            ? Number(parsed.currentPrice)
+            : clientPrice;
+
+      const validBots = new Set([
+        'AI_GRID_BOT',
+        'AI_DCA_MARTINGALE',
+        'NEWS_SNIPER_SCALP',
+        'TREND_BREAKOUT',
+        'WAIT_AND_SEE',
+      ]);
+      let recommendedBot = validBots.has(parsed.recommendedBot)
+        ? (parsed.recommendedBot as
+            | 'AI_GRID_BOT'
+            | 'AI_DCA_MARTINGALE'
+            | 'NEWS_SNIPER_SCALP'
+            | 'TREND_BREAKOUT'
+            | 'WAIT_AND_SEE')
+        : 'WAIT_AND_SEE';
+
+      const validBiases = new Set(['LONG', 'SHORT', 'GRID', 'WAIT']);
+      let bias = validBiases.has(parsed.bias)
+        ? (parsed.bias as 'LONG' | 'SHORT' | 'GRID' | 'WAIT')
+        : 'WAIT';
+      if (marketCat === 'spot' && bias === 'SHORT') {
+        bias = 'WAIT';
+        recommendedBot = 'WAIT_AND_SEE';
+      }
+
+      const rawLow = Number(parsed.entryZoneLow) || 0;
+      const rawHigh = Number(parsed.entryZoneHigh) || 0;
+      const entryZoneLow = rawLow > 0 && rawHigh > 0 ? Math.min(rawLow, rawHigh) : rawLow > 0 ? rawLow : null;
+      const entryZoneHigh = rawLow > 0 && rawHigh > 0 ? Math.max(rawLow, rawHigh) : rawHigh > 0 ? rawHigh : entryZoneLow;
+      const tp1 = Number(parsed.tp1) > 0 ? Number(parsed.tp1) : null;
+      const tp2 = Number(parsed.tp2) > 0 ? Number(parsed.tp2) : null;
+      const stopLoss = Number(parsed.stopLoss) > 0 ? Number(parsed.stopLoss) : null;
+
+      // Programmatic strict R:R >= 1:2 enforcement
+      let computedRR = Number(parsed.riskRewardRatio) || 0;
+      let isExecutable = false;
+      const extraWarnings: string[] = [];
+
+      if ((bias === 'LONG' || bias === 'SHORT') && entryZoneLow && entryZoneHigh && stopLoss && (tp2 || tp1)) {
+        const midEntry = (entryZoneLow + entryZoneHigh) / 2;
+        const primaryTarget = tp2 ?? tp1 ?? 0;
+        const geometryValid =
+          bias === 'LONG'
+            ? stopLoss < midEntry && primaryTarget > midEntry
+            : stopLoss > midEntry && primaryTarget < midEntry;
+        if (geometryValid) {
+          const risk = Math.abs(midEntry - stopLoss);
+          const reward = Math.abs(primaryTarget - midEntry);
+          computedRR = risk > 0 ? Number((reward / risk).toFixed(2)) : 0;
+          if (computedRR >= 1.95) {
+            isExecutable = true;
+          } else {
+            bias = 'WAIT';
+            recommendedBot = 'WAIT_AND_SEE';
+            extraWarnings.push(
+              `Skenario otomatis ditahan (WAIT & SEE) karena Risk-to-Reward aktual (1:${computedRR.toFixed(2)}) di bawah standar minimum 1:2.`
+            );
+          }
+        } else {
+          bias = 'WAIT';
+          recommendedBot = 'WAIT_AND_SEE';
+        }
+      } else if (bias === 'GRID' && recommendedBot === 'AI_GRID_BOT') {
+        const gLow = Number(parsed.gridLowerPrice) || entryZoneLow || 0;
+        const gHigh = Number(parsed.gridUpperPrice) || entryZoneHigh || 0;
+        if (gLow > 0 && gHigh > gLow && stopLoss && stopLoss < gLow) {
+          const risk = gLow - stopLoss;
+          const reward = gHigh - gLow;
+          computedRR = risk > 0 ? Number((reward / risk).toFixed(2)) : Math.max(2, computedRR);
+          isExecutable = computedRR >= 1.8;
+        }
+      }
+
+      if (recommendedBot === 'WAIT_AND_SEE') {
+        bias = 'WAIT';
+        isExecutable = false;
+      }
+
+      const defaultBotLabels: Record<typeof recommendedBot, string> = {
+        AI_GRID_BOT: 'AI Grid Bot (Sideways / Ranging)',
+        AI_DCA_MARTINGALE: 'AI DCA / Martingale Bot (Koreksi Tren Naik)',
+        NEWS_SNIPER_SCALP: 'Sentiment / News Sniper (SL Ketat)',
+        TREND_BREAKOUT: 'Trend Breakout — Futures / Hybrid Webhook Bot',
+        WAIT_AND_SEE: 'Matikan Bot / Wait & See',
+      };
+
+      const validConditions = new Set([
+        'UPTREND',
+        'DOWNTREND',
+        'SIDEWAYS_RANGING',
+        'EXTREME_VOLATILITY',
+      ]);
+      const marketCondition = validConditions.has(parsed.marketCondition)
+        ? parsed.marketCondition
+        : 'SIDEWAYS_RANGING';
+
+      const sentiment =
+        parsed.sentiment === 'BULLISH' || parsed.sentiment === 'BEARISH' || parsed.sentiment === 'NEUTRAL'
+          ? parsed.sentiment
+          : 'NEUTRAL';
+
+      const levMin =
+        bias === 'WAIT' || marketCat === 'spot'
+          ? 1
+          : Math.max(1, Math.min(15, Math.round(Number(parsed.suggestedLeverageMin) || 3)));
+      const levMax =
+        bias === 'WAIT' || marketCat === 'spot'
+          ? 1
+          : Math.max(levMin, Math.min(20, Math.round(Number(parsed.suggestedLeverageMax) || Math.max(5, levMin))));
+
+      const normalizedLevels = (Array.isArray(parsed.keyLevels) ? parsed.keyLevels : [])
+        .slice(0, 3)
+        .map((lvl: any) => ({
+          timeframe:
+            lvl.timeframe === '1H' || lvl.timeframe === '4H' || lvl.timeframe === '1D'
+              ? lvl.timeframe
+              : '4H',
+          support: Number(lvl.support) > 0 ? Number(lvl.support) : null,
+          resistance: Number(lvl.resistance) > 0 ? Number(lvl.resistance) : null,
+          note: String(lvl.note || ''),
+        }));
+
+      const gridParams =
+        recommendedBot === 'AI_GRID_BOT' &&
+        Number(parsed.gridLowerPrice) > 0 &&
+        Number(parsed.gridUpperPrice) > Number(parsed.gridLowerPrice)
+          ? {
+              lowerPrice: Number(parsed.gridLowerPrice),
+              upperPrice: Number(parsed.gridUpperPrice),
+              gridCount: Math.max(5, Math.min(100, Math.round(Number(parsed.gridCount) || 20))),
+            }
+          : undefined;
+
+      const dcaParams =
+        recommendedBot === 'AI_DCA_MARTINGALE'
+          ? {
+              stepPct: Math.max(0.5, Math.min(10, Number(parsed.dcaStepPct) || 2.0)),
+              safetyOrders: Math.max(2, Math.min(10, Math.round(Number(parsed.dcaSafetyOrders) || 4))),
+              maxDropLimitPct: Math.max(3, Math.min(30, Number(parsed.dcaMaxDropLimitPct) || 10)),
+            }
+          : undefined;
+
+      const report = {
+        id: `qa-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        symbol: normalizedSymbol,
+        category: marketCat,
+        createdAt: Date.now(),
+        hasChartImage,
+        chartPriorityNote: hasChartImage ? String(parsed.chartPriorityNote || '').trim() : undefined,
+        macroNews: (Array.isArray(parsed.macroNews) ? parsed.macroNews : [])
+          .map(String)
+          .filter(Boolean)
+          .slice(0, 5),
+        coinNews: (Array.isArray(parsed.coinNews) ? parsed.coinNews : [])
+          .map(String)
+          .filter(Boolean)
+          .slice(0, 4),
+        sentiment,
+        sentimentReason: String(parsed.sentimentReason || '').trim(),
+        sources: mergedSources,
+        currentPrice: finalCurrentPrice,
+        priceSource: bybitData.foundOnBybit
+          ? 'Bybit Live + Google Search'
+          : hasChartImage
+            ? 'Chart Unggahan + Google Search'
+            : 'Google Search Real-Time',
+        marketCondition,
+        marketStructureSummary: String(parsed.marketStructureSummary || '').trim(),
+        keyLevels: normalizedLevels,
+        recommendedBot,
+        recommendedBotLabel: String(parsed.recommendedBotLabel || defaultBotLabels[recommendedBot]).trim(),
+        botRationale: String(parsed.botRationale || '').trim(),
+        gridParams,
+        dcaParams,
+        bias,
+        entryZoneLow,
+        entryZoneHigh,
+        tp1,
+        tp2,
+        stopLoss,
+        riskRewardRatio: computedRR,
+        riskRewardLabel: computedRR > 0 ? `1:${computedRR.toFixed(2)}` : 'Wait & See',
+        suggestedLeverageMin: levMin,
+        suggestedLeverageMax: levMax,
+        leverageNote: String(parsed.leverageNote || '').trim(),
+        isExecutable,
+        invalidationConditions: (Array.isArray(parsed.invalidationConditions)
+          ? parsed.invalidationConditions
+          : []
+        )
+          .map(String)
+          .filter(Boolean)
+          .slice(0, 4),
+        riskWarnings: [
+          ...extraWarnings,
+          ...(Array.isArray(parsed.riskWarnings) ? parsed.riskWarnings : [])
+            .map(String)
+            .filter(Boolean),
+        ].slice(0, 5),
+      };
+
+      res.json({ ok: true, report });
+    } catch (err: any) {
+      res.status(500).json({
+        ok: false,
+        error: err?.message || 'Gagal menjalankan Analis AI Kuantitatif',
       });
     }
   });

@@ -5,6 +5,7 @@ import {
   BellRing,
   BookOpen,
   Bot,
+  BrainCircuit,
   Compass,
   SlidersHorizontal,
   Sparkles,
@@ -22,6 +23,7 @@ import { MarketScreenerPanel } from './components/MarketScreenerPanel';
 import { OrderbookAndTrades } from './components/OrderbookAndTrades';
 import { PaperPositionsPanel } from './components/PaperPositionsPanel';
 import { PriceAlertsPanel } from './components/PriceAlertsPanel';
+import { QuantAnalystPanel } from './components/QuantAnalystPanel';
 import { RiskManagementPanel } from './components/RiskManagementPanel';
 import { ThemeSwitcher, type UiThemeStyle } from './components/ThemeSwitcher';
 import {
@@ -156,11 +158,18 @@ export default function App() {
     seq: number;
   } | null>(null);
   const [mobileTab, setMobileTab] = useState<
-    'chart' | 'bot_modal' | 'ai_risk' | 'arbitrase' | 'market' | 'journal'
+    'chart' | 'quant_analyst' | 'bot_modal' | 'ai_risk' | 'arbitrase' | 'market' | 'journal'
   >('chart');
   const [activeDesktopNav, setActiveDesktopNav] = useState<
-    'grafik' | 'bot-modal' | 'arbitrase' | 'screener-pasar' | 'manajemen-risiko' | 'backtest-jurnal'
+    | 'grafik'
+    | 'analis-ai'
+    | 'bot-modal'
+    | 'arbitrase'
+    | 'screener-pasar'
+    | 'manajemen-risiko'
+    | 'backtest-jurnal'
   >('grafik');
+  const [quantAnalystSymbolOverride, setQuantAnalystSymbolOverride] = useState<string | null>(null);
 
   const [watchlistKeys, setWatchlistKeys] = useState<string[]>(() => {
     try {
@@ -1173,6 +1182,8 @@ export default function App() {
     runManualScan: runCapitalBotScan,
     closePositionManually: closeCapitalBotPosition,
     resetBotWallet: resetCapitalBotWallet,
+    applyQuantAnalystReport,
+    clearActiveStrategyPlan,
   } = useCapitalBot({
     tickers,
     livePricesMap,
@@ -2465,6 +2476,7 @@ export default function App() {
             {(
               [
                 { id: 'grafik', label: 'Grafik & AI' },
+                { id: 'analis-ai', label: 'Analis AI' },
                 { id: 'bot-modal', label: 'Bot Modal' },
                 { id: 'arbitrase', label: 'Arbitrase' },
                 { id: 'screener-pasar', label: 'Screener Pasar' },
@@ -2474,6 +2486,8 @@ export default function App() {
             ).map((navItem) => {
               const active = activeDesktopNav === navItem.id;
               const isBotMenu = navItem.id === 'bot-modal';
+              const isAnalystMenu = navItem.id === 'analis-ai';
+              const isDedicatedView = isBotMenu || isAnalystMenu;
               return (
                 <a
                   key={navItem.id}
@@ -2486,12 +2500,20 @@ export default function App() {
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                       return;
                     }
-                    const wasInBotModal = activeDesktopNav === 'bot-modal';
+                    if (isAnalystMenu) {
+                      e.preventDefault();
+                      setActiveDesktopNav('analis-ai');
+                      setMobileTab('quant_analyst');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                      return;
+                    }
+                    const wasInDedicated =
+                      activeDesktopNav === 'bot-modal' || activeDesktopNav === 'analis-ai';
                     setActiveDesktopNav(navItem.id);
-                    if (mobileTab === 'bot_modal') {
+                    if (mobileTab === 'bot_modal' || mobileTab === 'quant_analyst') {
                       setMobileTab('chart');
                     }
-                    if (wasInBotModal) {
+                    if (wasInDedicated) {
                       e.preventDefault();
                       setTimeout(() => {
                         if (navItem.id === 'grafik') {
@@ -2504,26 +2526,27 @@ export default function App() {
                       }, 60);
                     }
                   }}
-                  className={`relative px-2.5 xl:px-3 py-2 text-[13px] xl:text-sm transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                  className={`relative px-2 xl:px-2.5 py-2 text-[13px] xl:text-sm transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
                     active
                       ? 'font-semibold text-[var(--text-primary)]'
-                      : isBotMenu
+                      : isDedicatedView
                         ? 'font-semibold text-[var(--accent-primary)] hover:text-[var(--text-primary)]'
                         : 'font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
+                  {isAnalystMenu && <BrainCircuit className="w-3.5 h-3.5 shrink-0" />}
                   {isBotMenu && <Bot className="w-3.5 h-3.5 shrink-0" />}
                   <span>{navItem.label}</span>
                   {isBotMenu && capitalBotState.running && (
                     <span
                       aria-label="Bot Modal Aktif"
-                      className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0"
+                      className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"
                     />
                   )}
                   {active && (
                     <span
                       aria-hidden="true"
-                      className="absolute left-2.5 right-2.5 -bottom-[1px] h-[2px] rounded-full bg-[var(--accent-primary)]"
+                      className="absolute left-2 right-2 -bottom-[1px] h-[2px] rounded-full bg-[var(--accent-primary)]"
                     />
                   )}
                 </a>
@@ -2531,8 +2554,30 @@ export default function App() {
             })}
           </nav>
 
-          {/* Right Controls: Gaya Tampilan + Tablet Bot Modal + Login Google + Analisis AI CTA */}
+          {/* Right Controls: Gaya Tampilan + Tablet Dedicated Menus + Login Google + Analisis AI CTA */}
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (activeDesktopNav === 'analis-ai') {
+                  setActiveDesktopNav('grafik');
+                  setMobileTab('chart');
+                } else {
+                  setActiveDesktopNav('analis-ai');
+                  setMobileTab('quant_analyst');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }
+              }}
+              className={`hidden md:inline-flex lg:hidden items-center gap-1.5 px-2.5 h-9 rounded-xl text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                activeDesktopNav === 'analis-ai'
+                  ? 'bg-[var(--accent-primary)]/15 border-[var(--accent-primary)]/40 text-[var(--accent-primary)]'
+                  : 'bg-[var(--bg-surface-alt)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/40'
+              }`}
+            >
+              <BrainCircuit className="w-3.5 h-3.5 shrink-0" />
+              <span>{activeDesktopNav === 'analis-ai' ? 'Terminal' : 'Analis AI'}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -2552,9 +2597,9 @@ export default function App() {
               }`}
             >
               <Bot className="w-3.5 h-3.5 shrink-0" />
-              <span>{activeDesktopNav === 'bot-modal' ? 'Ke Terminal' : 'Bot Modal'}</span>
+              <span>{activeDesktopNav === 'bot-modal' ? 'Terminal' : 'Bot Modal'}</span>
               {capitalBotState.running && (
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
               )}
             </button>
 
@@ -2576,7 +2621,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
-                if (activeDesktopNav === 'bot-modal') {
+                if (activeDesktopNav === 'bot-modal' || activeDesktopNav === 'analis-ai') {
                   setActiveDesktopNav('grafik');
                 }
                 runAiAnalysis('MANUAL');
@@ -2623,6 +2668,43 @@ export default function App() {
           </div>
         )}
 
+        {/* Dedicated Menu: Analis AI Kuantitatif & Pembaca Chart (5 Bagian + Google Search) */}
+        <div
+          className={
+            activeDesktopNav === 'analis-ai' || mobileTab === 'quant_analyst'
+              ? activeDesktopNav === 'analis-ai' && mobileTab === 'quant_analyst'
+                ? 'block'
+                : activeDesktopNav === 'analis-ai'
+                  ? 'hidden md:block'
+                  : 'block md:hidden'
+              : 'hidden'
+          }
+        >
+          <QuantAnalystPanel
+            activeSymbol={symbol}
+            activeCategory={category}
+            tickers={tickers}
+            livePrices={livePricesMap}
+            timezone={timezone}
+            botModalRunning={capitalBotState.running}
+            botModalCashUsdt={capitalBotState.cashBalanceUsdt}
+            initialSymbolOverride={quantAnalystSymbolOverride}
+            onClearSymbolOverride={() => setQuantAnalystSymbolOverride(null)}
+            onApplyToBotModal={applyQuantAnalystReport}
+            onOpenBotModal={() => {
+              setActiveDesktopNav('bot-modal');
+              setMobileTab('bot_modal');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onInspectChart={(sym, cat) => {
+              handleSelectPair(sym, cat);
+              setActiveDesktopNav('grafik');
+              setMobileTab('chart');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </div>
+
         {/* Dedicated Menu: Bot Modal Futures Otonom (1x Klik) */}
         <div
           className={
@@ -2647,6 +2729,13 @@ export default function App() {
             onManualScan={runCapitalBotScan}
             onClosePosition={closeCapitalBotPosition}
             onResetWallet={resetCapitalBotWallet}
+            onClearStrategyPlan={clearActiveStrategyPlan}
+            onOpenQuantAnalyst={(sym) => {
+              if (sym) setQuantAnalystSymbolOverride(sym);
+              setActiveDesktopNav('analis-ai');
+              setMobileTab('quant_analyst');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             onInspectChart={(sym, cat) => {
               handleSelectPair(sym, cat);
               setActiveDesktopNav('grafik');
@@ -2656,10 +2745,22 @@ export default function App() {
           />
         </div>
 
-        {/* Standard Terminal Sections (Hidden on desktop when dedicated Bot Modal menu is open) */}
-        <div className={activeDesktopNav === 'bot-modal' ? 'md:hidden space-y-3.5 sm:space-y-4' : 'space-y-3.5 sm:space-y-4'}>
-        {/* Market Pair, Watchlist & Real-Time WebSocket Ticker Strip (Hidden on mobile Arbitrase / Bot Modal tabs) */}
-        <div className={mobileTab === 'arbitrase' || mobileTab === 'bot_modal' ? 'hidden md:block' : 'block'}>
+        {/* Standard Terminal Sections (Hidden on desktop when dedicated Analis AI or Bot Modal menu is open) */}
+        <div
+          className={
+            activeDesktopNav === 'bot-modal' || activeDesktopNav === 'analis-ai'
+              ? 'md:hidden space-y-3.5 sm:space-y-4'
+              : 'space-y-3.5 sm:space-y-4'
+          }
+        >
+        {/* Market Pair, Watchlist & Real-Time WebSocket Ticker Strip (Hidden on mobile Arbitrase / Bot Modal / Analis AI tabs) */}
+        <div
+          className={
+            mobileTab === 'arbitrase' || mobileTab === 'bot_modal' || mobileTab === 'quant_analyst'
+              ? 'hidden md:block'
+              : 'block'
+          }
+        >
           <MarketPairBar
             symbol={symbol}
             category={category}
@@ -2903,6 +3004,7 @@ export default function App() {
               {(
                 [
                   { id: 'grafik', tab: 'chart', label: 'Grafik' },
+                  { id: 'analis-ai', tab: 'quant_analyst', label: 'Analis AI' },
                   { id: 'bot-modal', tab: 'bot_modal', label: 'Bot Modal' },
                   { id: 'arbitrase', tab: 'arbitrase', label: 'Arbitrase' },
                   { id: 'screener-pasar', tab: 'market', label: 'Screener' },
@@ -2914,7 +3016,7 @@ export default function App() {
                   key={link.id}
                   href={`#${link.id}`}
                   onClick={(e) => {
-                    if (link.id === 'bot-modal') {
+                    if (link.id === 'bot-modal' || link.id === 'analis-ai') {
                       e.preventDefault();
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }
@@ -2943,19 +3045,20 @@ export default function App() {
         aria-label="Navigasi Mobile"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 w-full bg-[var(--bg-surface)]/95 backdrop-blur-xl border-t border-[var(--border-subtle)] pb-safe shadow-[0_-8px_24px_rgba(0,0,0,0.22)]"
       >
-        <div className="grid grid-cols-6 h-[58px] px-0.5">
+        <div className="grid grid-cols-7 h-[58px] px-0.5">
           {(
             [
               { id: 'chart', label: 'Grafik', icon: BarChart3, badge: 0, activeDot: false },
+              { id: 'quant_analyst', label: 'Analis', icon: BrainCircuit, badge: 0, activeDot: false },
               {
                 id: 'bot_modal',
-                label: 'Bot Modal',
+                label: 'Bot',
                 icon: Bot,
                 badge: capitalBotMetrics.activePositions.length,
                 activeDot: capitalBotState.running,
               },
-              { id: 'ai_risk', label: 'AI & Risiko', icon: SlidersHorizontal, badge: 0, activeDot: false },
-              { id: 'arbitrase', label: 'Arbitrase', icon: ArrowLeftRight, badge: 0, activeDot: false },
+              { id: 'ai_risk', label: 'Risiko', icon: SlidersHorizontal, badge: 0, activeDot: false },
+              { id: 'arbitrase', label: 'Arb', icon: ArrowLeftRight, badge: 0, activeDot: false },
               { id: 'market', label: 'Pasar', icon: Compass, badge: 0, activeDot: false },
               { id: 'journal', label: 'Jurnal', icon: BookOpen, badge: openPositionsCount, activeDot: false },
             ] as const
@@ -2970,7 +3073,9 @@ export default function App() {
                   setMobileTab(item.id);
                   if (item.id === 'bot_modal') {
                     setActiveDesktopNav('bot-modal');
-                  } else if (activeDesktopNav === 'bot-modal') {
+                  } else if (item.id === 'quant_analyst') {
+                    setActiveDesktopNav('analis-ai');
+                  } else if (activeDesktopNav === 'bot-modal' || activeDesktopNav === 'analis-ai') {
                     setActiveDesktopNav('grafik');
                   }
                   window.scrollTo({ top: 0, behavior: 'smooth' });

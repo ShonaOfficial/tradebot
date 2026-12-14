@@ -51,6 +51,8 @@ interface CapitalBotPanelProps {
   onClosePosition: (id: string) => void;
   onResetWallet: (capitalUsdt: number) => void;
   onInspectChart: (symbol: string, category: BybitCategory) => void;
+  onClearStrategyPlan?: () => void;
+  onOpenQuantAnalyst?: (symbol?: string) => void;
 }
 
 const CAPITAL_PRESETS = [25, 50, 100, 250, 500, 1000];
@@ -78,6 +80,8 @@ export function CapitalBotPanel({
   onClosePosition,
   onResetWallet,
   onInspectChart,
+  onClearStrategyPlan,
+  onOpenQuantAnalyst,
 }: CapitalBotPanelProps) {
   const [capitalInput, setCapitalInput] = useState<string>(
     String(botState.initialCapitalUsdt || 50)
@@ -226,6 +230,78 @@ export function CapitalBotPanel({
             </button>
           )}
         </div>
+
+        {/* Active Strategy Plan applied from Quant Analyst */}
+        {botState.activeStrategyPlan && (
+          <div className="p-3.5 sm:p-4 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] space-y-2">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="space-y-0.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                  <span className="font-semibold text-[var(--text-primary)]">
+                    Rencana Strategi Analis AI: {botState.activeStrategyPlan.symbol}
+                  </span>
+                  <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
+                  <span
+                    className={
+                      botState.activeStrategyPlan.recommendedBot === 'WAIT_AND_SEE'
+                        ? 'font-semibold text-amber-400'
+                        : 'font-semibold text-[var(--accent-primary)]'
+                    }
+                  >
+                    {botState.activeStrategyPlan.recommendedBotLabel}
+                  </span>
+                  <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
+                  <span className="font-mono-num text-[var(--text-secondary)]">
+                    R:R {botState.activeStrategyPlan.riskRewardLabel}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono-num text-[var(--text-secondary)]">
+                  {botState.activeStrategyPlan.gridParams && (
+                    <span>
+                      Grid: {formatPrice(botState.activeStrategyPlan.gridParams.lowerPrice)} –{' '}
+                      {formatPrice(botState.activeStrategyPlan.gridParams.upperPrice)} (
+                      {botState.activeStrategyPlan.gridParams.gridCount} grid)
+                    </span>
+                  )}
+                  {botState.activeStrategyPlan.dcaParams && (
+                    <span>
+                      DCA: Jarak {botState.activeStrategyPlan.dcaParams.stepPct}% ·{' '}
+                      {botState.activeStrategyPlan.dcaParams.safetyOrders} Safety Order · Batas -
+                      {botState.activeStrategyPlan.dcaParams.maxDropLimitPct}%
+                    </span>
+                  )}
+                  {botState.activeStrategyPlan.stopLoss && (
+                    <span>Stop Bot/SL: {formatPrice(botState.activeStrategyPlan.stopLoss)}</span>
+                  )}
+                </div>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Invalidasi: {botState.activeStrategyPlan.invalidationSummary}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {onOpenQuantAnalyst && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenQuantAnalyst(botState.activeStrategyPlan?.symbol)}
+                    className="text-xs font-medium text-[var(--accent-primary)] hover:underline cursor-pointer whitespace-nowrap"
+                  >
+                    Buka Analis AI
+                  </button>
+                )}
+                {onClearStrategyPlan && (
+                  <button
+                    type="button"
+                    onClick={onClearStrategyPlan}
+                    aria-label="Tutup rencana strategi aktif"
+                    className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Real-Time Equity Ledger */}
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 pt-1">
@@ -406,6 +482,7 @@ export function CapitalBotPanel({
                           )}
                         </div>
                         <div className="text-[11px] text-[var(--text-muted)]">
+                          {pos.strategyTag ? `${pos.strategyTag} · ` : ''}
                           {pos.setupName} · Konfidensi {pos.confidence}% · {pos.leverageReason}
                         </div>
                       </div>
