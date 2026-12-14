@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { GoogleSessionUser } from './oauthHelpers.ts';
 
 export interface SyncedTradingState {
@@ -37,22 +38,34 @@ interface D1ApiResponse {
   }>;
 }
 
-export interface CloudflareD1BindingLike {
-  prepare(query: string): {
-    bind(...values: Array<string | number | null>): {
-      all(): Promise<{
-        success?: boolean;
-        results?: D1QueryResultRow[];
-        error?: string;
-      }>;
-    };
-    all(): Promise<{
-      success?: boolean;
-      results?: D1QueryResultRow[];
-      error?: string;
-    }>;
-  };
+export interface CloudflareD1QueryResult {
+  success?: boolean;
+  results?: D1QueryResultRow[];
+  error?: string;
 }
+
+export interface CloudflareD1PreparedLike {
+  bind(...values: Array<string | number | null>): CloudflareD1PreparedLike;
+  all(): Promise<CloudflareD1QueryResult>;
+  run?(): Promise<CloudflareD1QueryResult>;
+}
+
+export interface CloudflareD1BindingLike {
+  prepare(query: string): CloudflareD1PreparedLike;
+  batch?(statements: CloudflareD1PreparedLike[]): Promise<CloudflareD1QueryResult[]>;
+}
+
+export class D1SyncError extends Error {
+  readonly publicMessage: string;
+
+  constructor(internalMessage: string, publicMessage: string) {
+    super(internalMessage);
+    this.name = 'D1SyncError';
+    this.publicMessage = publicMessage;
+  }
+}
+
+export const INTERNAL_D1_CTX_HEADER = 'x-internal-d1-ctx';
 
 const ACCOUNT_ID_REGEX = /^[a-f0-9]{32}$/i;
 const DATABASE_ID_REGEX = /^[a-f0-9-]{32,36}$/i;
@@ -60,17 +73,47 @@ const DATABASE_ID_REGEX = /^[a-f0-9-]{32,36}$/i;
 const globalD1 = globalThis as typeof globalThis & {
   __d1SchemaReadyKey?: string;
   __fallbackUserStates?: Map<string, SyncedTradingState>;
-  __cfD1Binding?: CloudflareD1BindingLike | null;
+  __cfD1Als?: AsyncLocalStorage<CloudflareD1BindingLike | null>;
+  __cfD1ReqBindings?: Map<string, CloudflareD1BindingLike>;
 };
 
 const fallbackUserStates = (globalD1.__fallbackUserStates ??= new Map());
+const d1Als = (globalD1.__cfD1Als ??= new AsyncLocalStorage<CloudflareD1BindingLike | null>());
+const requestD1Bindings = (globalD1.__cfD1ReqBindings ??= new Map());
 
-export function setCloudflareD1Binding(binding: CloudflareD1BindingLike | null): void {
-  globalD1.__cfD1Binding = binding;
+export function registerRequestD1Binding(
+  reqId: string,
+  binding: CloudflareD1BindingLike | null
+): void {
+  if (!reqId || !binding) return;
+  if (requestD1Bindings.size > 500) {
+    const oldest = requestD1Bindings.keys().next().value;
+    if (oldest) requestD1Bindings.delete(oldest);
+  }
+  requestD1Bindings.set(reqId, binding);
+}
+
+export function getRegisteredRequestD1Binding(
+  reqId: string | undefined
+): CloudflareD1BindingLike | null {
+  if (!reqId) return null;
+  return requestD1Bindings.get(reqId) ?? null;
+}
+
+export function unregisterRequestD1Binding(reqId: string | undefined): void {
+  if (!reqId) return;
+  requestD1Bindings.delete(reqId);
+}
+
+export function runWithCloudflareD1Binding<T>(
+  binding: CloudflareD1BindingLike | null,
+  fn: () => T
+): T {
+  return d1Als.run(binding, fn);
 }
 
 function getCloudflareD1Binding(): CloudflareD1BindingLike | null {
-  const b = globalD1.__cfD1Binding;
+  const b = d1Als.getStore() ?? null;
   return b && typeof b.prepare === 'function' ? b : null;
 }
 
@@ -149,29 +192,84 @@ export function isD1Configured(): boolean {
   return Boolean(getCloudflareD1Binding()) || getD1Config().configured;
 }
 
-async function queryD1(
-  sql: string,
-  params: Array<string | number | null> = []
-): Promise<D1QueryResultRow[]> {
-  const binding = getCloudflareD1Binding();
-  if (binding) {
-    const prepared = binding.prepare(sql);
-    const executable = params.length > 0 ? prepared.bind(...params) : prepared;
-    const res = await executable.all();
-    if (res && res.success === false) {
-      throw new Error(res.error || 'Query D1 binding ditolak.');
+function sanitizeSqlParams(
+  params: Array<string | number | null | undefined>
+): Array<string | number | null> {
+  return params.map((value) => {
+    if (value === undefined || value === null) return null;
+    if (typeof value === 'number') {
+      return Number.isFinite(value) ? value : null;
     }
-    return Array.isArray(res?.results) ? res.results : [];
-  }
+    return String(value);
+  });
+}
 
+function classifyD1Error(err: unknown, httpStatus?: number): D1SyncError {
+  if (err instanceof D1SyncError) return err;
+  const raw = err instanceof Error ? err.message : String(err || '');
+  const lower = raw.toLowerCase();
+
+  if (
+    httpStatus === 401 ||
+    httpStatus === 403 ||
+    lower.includes('authentication') ||
+    lower.includes('unauthorized') ||
+    lower.includes('permission') ||
+    lower.includes('not authorized')
+  ) {
+    return new D1SyncError(
+      raw,
+      'Izin tulis Cloud Database ditolak. Pastikan API Token memiliki izin Edit untuk database.'
+    );
+  }
+  if (httpStatus === 404 || lower.includes('database not found') || lower.includes('not found')) {
+    return new D1SyncError(
+      raw,
+      'ID Cloud Database tidak ditemukan. Periksa kembali variabel database di pengaturan server.'
+    );
+  }
+  if (lower.includes('too big') || lower.includes('sqlite_toobig') || lower.includes('payload too large')) {
+    return new D1SyncError(
+      raw,
+      'Ukuran data sinkronisasi melebihi batas baris database. Coba hapus sebagian riwayat lama.'
+    );
+  }
+  if (lower.includes('abort') || lower.includes('timeout') || lower.includes('timed out')) {
+    return new D1SyncError(
+      raw,
+      'Koneksi ke Cloud Database timeout. Silakan klik Simpan Cloud lagi.'
+    );
+  }
+  if (lower.includes('different request') || lower.includes('i/o')) {
+    return new D1SyncError(
+      raw,
+      'Koneksi database sedang sibuk oleh permintaan bersamaan. Silakan coba ulang.'
+    );
+  }
+  if (lower.includes('constraint')) {
+    return new D1SyncError(
+      raw,
+      'Skema tabel Cloud Database tidak cocok. Coba perbarui tabel dari Panduan & Database.'
+    );
+  }
+  return new D1SyncError(raw, 'Gagal memproses sinkronisasi dengan Cloud Database.');
+}
+
+async function queryD1ViaRestApi(
+  sql: string,
+  safeParams: Array<string | number | null>
+): Promise<D1QueryResultRow[]> {
   const cfg = getD1Config();
   if (!cfg.configured) {
-    throw new Error('Cloudflare D1 belum dikonfigurasi.');
+    throw new D1SyncError(
+      'Cloudflare D1 REST API belum dikonfigurasi.',
+      'Cloud Database belum dikonfigurasi di pengaturan server.'
+    );
   }
 
   const endpoint = `https://api.cloudflare.com/client/v4/accounts/${cfg.accountId}/d1/database/${cfg.databaseId}/query`;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10000);
+  const timer = setTimeout(() => controller.abort(), 12000);
 
   try {
     const res = await fetch(endpoint, {
@@ -182,7 +280,7 @@ async function queryD1(
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
-      body: JSON.stringify({ sql, params }),
+      body: JSON.stringify({ sql, params: safeParams }),
     });
 
     const data = (await res.json().catch(() => null)) as D1ApiResponse | null;
@@ -190,27 +288,61 @@ async function queryD1(
       const msg =
         data?.errors?.map((e) => e.message).filter(Boolean).join('; ') ||
         `HTTP ${res.status}`;
-      console.error('Cloudflare D1 query error:', msg);
-      throw new Error('Gagal menjalankan query ke Cloudflare D1.');
+      console.error('Cloudflare D1 REST query error:', res.status, msg);
+      throw classifyD1Error(new Error(msg), res.status);
     }
 
     const first = Array.isArray(data.result) ? data.result[0] : undefined;
     if (first && first.success === false) {
-      throw new Error('Query Cloudflare D1 ditolak oleh server database.');
+      throw classifyD1Error(new Error('Query ditolak oleh server database.'), res.status);
     }
     return Array.isArray(first?.results) ? first.results : [];
+  } catch (err) {
+    throw classifyD1Error(err);
   } finally {
     clearTimeout(timer);
   }
 }
 
-export async function ensureD1Schema(): Promise<void> {
+async function queryD1(
+  sql: string,
+  params: Array<string | number | null | undefined> = []
+): Promise<D1QueryResultRow[]> {
+  const safeParams = sanitizeSqlParams(params);
+  const binding = getCloudflareD1Binding();
+  const isReadQuery = /^\s*(SELECT|PRAGMA|EXPLAIN)\b/i.test(sql);
+
+  if (binding) {
+    try {
+      const prepared = binding.prepare(sql);
+      const executable = safeParams.length > 0 ? prepared.bind(...safeParams) : prepared;
+      const res =
+        !isReadQuery && typeof executable.run === 'function'
+          ? await executable.run()
+          : await executable.all();
+      if (res && res.success === false) {
+        throw new Error(res.error || 'Query D1 binding ditolak.');
+      }
+      return Array.isArray(res?.results) ? res.results : [];
+    } catch (bindingErr) {
+      console.error('Cloudflare D1 binding query error:', bindingErr);
+      if (getD1Config().configured) {
+        return queryD1ViaRestApi(sql, safeParams);
+      }
+      throw classifyD1Error(bindingErr);
+    }
+  }
+
+  return queryD1ViaRestApi(sql, safeParams);
+}
+
+export async function ensureD1Schema(force = false): Promise<void> {
   const binding = getCloudflareD1Binding();
   const cfg = getD1Config();
   if (!binding && !cfg.configured) return;
 
   const key = binding ? 'worker-binding' : `${cfg.accountId}:${cfg.databaseId}`;
-  if (globalD1.__d1SchemaReadyKey === key) return;
+  if (!force && globalD1.__d1SchemaReadyKey === key) return;
 
   for (const stmt of CLOUDFLARE_D1_SCHEMA_STATEMENTS) {
     await queryD1(stmt, []);
@@ -218,11 +350,28 @@ export async function ensureD1Schema(): Promise<void> {
   globalD1.__d1SchemaReadyKey = key;
 }
 
+function isMissingTableError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err || '').toLowerCase();
+  return msg.includes('no such table') || msg.includes('no such column');
+}
+
 export async function upsertGoogleUserInD1(user: GoogleSessionUser): Promise<boolean> {
   if (!isD1Configured()) return false;
   await ensureD1Schema();
 
   const now = Date.now();
+  const safeSub = String(user.sub || '').trim().slice(0, 128);
+  const safeEmail = String(user.email || '').trim().slice(0, 256);
+  const safeName = String(user.name || safeEmail.split('@')[0] || 'Trader').trim().slice(0, 128);
+  const safePicture = String(user.picture || '').trim().slice(0, 512);
+
+  if (!safeSub || !safeEmail) {
+    throw new D1SyncError(
+      'Invalid user session fields for D1 upsert.',
+      'Sesi akun Google tidak lengkap. Silakan keluar lalu login ulang.'
+    );
+  }
+
   await queryD1(
     `INSERT INTO users (user_sub, email, name, picture, created_at, updated_at, last_login_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -232,15 +381,7 @@ export async function upsertGoogleUserInD1(user: GoogleSessionUser): Promise<boo
        picture = excluded.picture,
        updated_at = excluded.updated_at,
        last_login_at = excluded.last_login_at`,
-    [
-      user.sub.slice(0, 128),
-      user.email.slice(0, 256),
-      user.name.slice(0, 128),
-      user.picture.slice(0, 512),
-      now,
-      now,
-      now,
-    ]
+    [safeSub, safeEmail, safeName, safePicture, now, now, now]
   );
   return true;
 }
@@ -338,13 +479,30 @@ export async function loadUserTradingState(userSub: string): Promise<{
   }
 
   await ensureD1Schema();
-  const rows = await queryD1(
-    `SELECT active_pair_json, watchlist_json, alerts_json, paper_positions_json, ai_positions_json, preferences_json, updated_at
-     FROM user_trading_state
-     WHERE user_sub = ?
-     LIMIT 1`,
-    [userSub]
-  );
+  let rows: D1QueryResultRow[];
+  try {
+    rows = await queryD1(
+      `SELECT active_pair_json, watchlist_json, alerts_json, paper_positions_json, ai_positions_json, preferences_json, updated_at
+       FROM user_trading_state
+       WHERE user_sub = ?
+       LIMIT 1`,
+      [userSub]
+    );
+  } catch (err) {
+    if (isMissingTableError(err)) {
+      globalD1.__d1SchemaReadyKey = undefined;
+      await ensureD1Schema(true);
+      rows = await queryD1(
+        `SELECT active_pair_json, watchlist_json, alerts_json, paper_positions_json, ai_positions_json, preferences_json, updated_at
+         FROM user_trading_state
+         WHERE user_sub = ?
+         LIMIT 1`,
+        [userSub]
+      );
+    } else {
+      throw err;
+    }
+  }
 
   const row = rows[0];
   if (!row) {
@@ -480,6 +638,17 @@ async function syncTradeJournalRowsToD1(
   }
 }
 
+function fitArrayJsonForD1(items: unknown[], maxBytes: number): string {
+  let slice = items;
+  let serialized = JSON.stringify(slice);
+  while (slice.length > 0 && Buffer.byteLength(serialized, 'utf8') > maxBytes) {
+    const nextLen = Math.max(0, Math.floor(slice.length * 0.75) - 1);
+    slice = slice.slice(0, nextLen);
+    serialized = JSON.stringify(slice);
+  }
+  return serialized;
+}
+
 export async function saveUserTradingState(
   user: GoogleSessionUser,
   state: SyncedTradingState
@@ -501,32 +670,53 @@ export async function saveUserTradingState(
     };
   }
 
-  await upsertGoogleUserInD1(user);
+  // Keep each JSON column comfortably below Cloudflare D1's 1 MB row/statement limit
+  const activePairJson = JSON.stringify(payloadToStore.activePair);
+  const watchlistJson = fitArrayJsonForD1(payloadToStore.watchlistKeys, 32_000);
+  const alertsJson = fitArrayJsonForD1(payloadToStore.alerts, 96_000);
+  const paperPositionsJson = fitArrayJsonForD1(payloadToStore.paperPositions, 220_000);
+  const aiPositionsJson = fitArrayJsonForD1(payloadToStore.aiPositions, 220_000);
+  const preferencesJson = JSON.stringify(payloadToStore.preferences);
 
-  await queryD1(
-    `INSERT INTO user_trading_state (
-      user_sub, active_pair_json, watchlist_json, alerts_json,
-      paper_positions_json, ai_positions_json, preferences_json, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(user_sub) DO UPDATE SET
-      active_pair_json = excluded.active_pair_json,
-      watchlist_json = excluded.watchlist_json,
-      alerts_json = excluded.alerts_json,
-      paper_positions_json = excluded.paper_positions_json,
-      ai_positions_json = excluded.ai_positions_json,
-      preferences_json = excluded.preferences_json,
-      updated_at = excluded.updated_at`,
-    [
-      user.sub,
-      JSON.stringify(payloadToStore.activePair),
-      JSON.stringify(payloadToStore.watchlistKeys),
-      JSON.stringify(payloadToStore.alerts),
-      JSON.stringify(payloadToStore.paperPositions),
-      JSON.stringify(payloadToStore.aiPositions),
-      JSON.stringify(payloadToStore.preferences),
-      savedAt,
-    ]
-  );
+  const persistPrimarySnapshot = async () => {
+    await upsertGoogleUserInD1(user);
+    await queryD1(
+      `INSERT INTO user_trading_state (
+        user_sub, active_pair_json, watchlist_json, alerts_json,
+        paper_positions_json, ai_positions_json, preferences_json, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(user_sub) DO UPDATE SET
+        active_pair_json = excluded.active_pair_json,
+        watchlist_json = excluded.watchlist_json,
+        alerts_json = excluded.alerts_json,
+        paper_positions_json = excluded.paper_positions_json,
+        ai_positions_json = excluded.ai_positions_json,
+        preferences_json = excluded.preferences_json,
+        updated_at = excluded.updated_at`,
+      [
+        String(user.sub || '').trim().slice(0, 128),
+        activePairJson,
+        watchlistJson,
+        alertsJson,
+        paperPositionsJson,
+        aiPositionsJson,
+        preferencesJson,
+        savedAt,
+      ]
+    );
+  };
+
+  try {
+    await persistPrimarySnapshot();
+  } catch (err) {
+    if (isMissingTableError(err)) {
+      globalD1.__d1SchemaReadyKey = undefined;
+      await ensureD1Schema(true);
+      await persistPrimarySnapshot();
+    } else {
+      throw err;
+    }
+  }
 
   // Sync normalized relational trade journal rows (best-effort so primary snapshot never fails)
   try {

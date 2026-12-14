@@ -16,9 +16,13 @@ import {
   saveUserSession,
 } from './oauthHelpers.ts';
 import {
+  D1SyncError,
+  INTERNAL_D1_CTX_HEADER,
   getD1SchemaSql,
+  getRegisteredRequestD1Binding,
   isD1Configured,
   loadUserTradingState,
+  runWithCloudflareD1Binding,
   sanitizeTradingStatePayload,
   saveUserTradingState,
   upsertGoogleUserInD1,
@@ -426,6 +430,16 @@ const STATE_COOKIE_BASE = {
 export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
+  app.use((req, _res, next) => {
+    const rawId = req.headers[INTERNAL_D1_CTX_HEADER];
+    const reqId = typeof rawId === 'string' ? rawId : undefined;
+    const reqBinding = getRegisteredRequestD1Binding(reqId);
+    if (reqBinding) {
+      runWithCloudflareD1Binding(reqBinding, () => next());
+      return;
+    }
+    next();
+  });
   app.use(express.json({ limit: '8mb' }));
   app.use(cookieParser());
 
@@ -626,7 +640,10 @@ export function createApiApp(): express.Express {
       console.error('Failed to load state from Cloudflare D1:', err);
       res.status(500).json({
         ok: false,
-        error: 'Gagal memuat data sinkronisasi dari Cloud Database.',
+        error:
+          err instanceof D1SyncError
+            ? err.publicMessage
+            : 'Gagal memuat data sinkronisasi dari Cloud Database.',
       });
     }
   });
@@ -661,7 +678,10 @@ export function createApiApp(): express.Express {
       console.error('Failed to save state to Cloudflare D1:', err);
       res.status(500).json({
         ok: false,
-        error: 'Gagal menyimpan data sinkronisasi ke Cloud Database.',
+        error:
+          err instanceof D1SyncError
+            ? err.publicMessage
+            : 'Gagal menyimpan data sinkronisasi ke Cloud Database.',
       });
     }
   });

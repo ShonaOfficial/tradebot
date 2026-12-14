@@ -1,6 +1,10 @@
+import crypto from 'node:crypto';
 import { handleAsNodeRequest } from 'cloudflare:node';
 import {
-  setCloudflareD1Binding,
+  INTERNAL_D1_CTX_HEADER,
+  registerRequestD1Binding,
+  runWithCloudflareD1Binding,
+  unregisterRequestD1Binding,
   type CloudflareD1BindingLike,
 } from './server/cloudflareD1.ts';
 import { createApiApp } from './server/createApiApp.ts';
@@ -23,6 +27,32 @@ function isD1Binding(val: unknown): val is CloudflareD1BindingLike {
   );
 }
 
+async function dispatchToNodeApi(
+  request: Request,
+  d1Binding: CloudflareD1BindingLike | null
+): Promise<Response> {
+  const headers = new Headers(request.headers);
+  // Always strip untrusted client-supplied internal context header
+  headers.delete(INTERNAL_D1_CTX_HEADER);
+
+  let reqId: string | undefined;
+  if (d1Binding) {
+    reqId = crypto.randomUUID();
+    registerRequestD1Binding(reqId, d1Binding);
+    headers.set(INTERNAL_D1_CTX_HEADER, reqId);
+  }
+
+  const forwardedRequest = new Request(request, { headers });
+
+  try {
+    return await runWithCloudflareD1Binding(d1Binding, () =>
+      handleAsNodeRequest(WORKER_HTTP_PORT, forwardedRequest)
+    );
+  } finally {
+    unregisterRequestD1Binding(reqId);
+  }
+}
+
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     let d1Binding: CloudflareD1BindingLike | null = isD1Binding(env?.DB) ? env.DB : null;
@@ -35,8 +65,6 @@ export default {
       }
     }
 
-    setCloudflareD1Binding(d1Binding);
-
     const explicitAppUrl = typeof env?.['APP_URL'] === 'string' ? env['APP_URL'].trim() : '';
     process.env['APP_URL'] = explicitAppUrl || new URL(request.url).origin;
 
@@ -46,13 +74,13 @@ export default {
       pathname === '/auth/callback' ||
       pathname === '/auth/callback/'
     ) {
-      return handleAsNodeRequest(WORKER_HTTP_PORT, request);
+      return dispatchToNodeApi(request, d1Binding);
     }
 
     if (env?.ASSETS && typeof env.ASSETS.fetch === 'function') {
       return env.ASSETS.fetch(request);
     }
 
-    return handleAsNodeRequest(WORKER_HTTP_PORT, request);
+    return dispatchToNodeApi(request, d1Binding);
   },
 };
