@@ -83,6 +83,7 @@ const SOUND_KEY = 'bybit_pulse_sound_v1';
 const TIMEZONE_KEY = 'bybit_pulse_timezone_v1';
 const UI_THEME_KEY = 'bybit_pulse_ui_theme_v1';
 const STATE_UPDATED_AT_KEY = 'bybit_pulse_state_updated_at_v1';
+const LAST_AUTH_SUB_KEY = 'tradebot_last_auth_sub_v1';
 
 function readInitialPair(): { symbol: string; category: BybitCategory; interval: BybitInterval } {
   try {
@@ -474,6 +475,9 @@ export default function App() {
   const isHydratingCloudRef = useRef<boolean>(false);
   const hasInitialCloudSyncRef = useRef<boolean>(false);
   const lastSyncedDigestRef = useRef<string>('');
+  const lastCloudUpdatedAtRef = useRef<number>(0);
+  const pushInFlightRef = useRef<boolean>(false);
+  const pendingLocalPushRef = useRef<boolean>(false);
   const hydrateCapitalBotRef = useRef<((state: any) => void) | null>(null);
 
   const buildSyncDigest = useCallback((snapshot: any) => {
@@ -527,12 +531,16 @@ export default function App() {
   });
 
   const applyCloudTradingState = useCallback(
-    (cloud: any, opts?: { preserveLocalBot?: boolean }) => {
+    (cloud: any, opts?: { preserveLocalBot?: boolean; skipActivePair?: boolean }) => {
       if (!cloud || typeof cloud !== 'object') return;
       isHydratingCloudRef.current = true;
 
       try {
-        if (cloud.activePair && typeof cloud.activePair.symbol === 'string') {
+        if (
+          !opts?.skipActivePair &&
+          cloud.activePair &&
+          typeof cloud.activePair.symbol === 'string'
+        ) {
           const nextSym = cloud.activePair.symbol.trim().toUpperCase();
           const nextCat =
             cloud.activePair.category === 'spot' ||
@@ -623,7 +631,9 @@ export default function App() {
         }
 
         lastSyncedDigestRef.current = buildSyncDigest({
-          activePair: cloud.activePair,
+          activePair: opts?.skipActivePair
+            ? syncableStateRef.current.activePair
+            : cloud.activePair,
           watchlistKeys: cloud.watchlistKeys,
           alerts: cloud.alerts,
           paperPositions: cloud.paperPositions,
@@ -637,7 +647,9 @@ export default function App() {
         });
 
         if (Number.isFinite(Number(cloud.updatedAt))) {
-          localStorage.setItem(STATE_UPDATED_AT_KEY, String(Math.floor(Number(cloud.updatedAt))));
+          const ts = Math.floor(Number(cloud.updatedAt));
+          lastCloudUpdatedAtRef.current = Math.max(lastCloudUpdatedAtRef.current, ts);
+          localStorage.setItem(STATE_UPDATED_AT_KEY, String(ts));
         }
       } catch {
         // ignore hydration error
@@ -654,8 +666,12 @@ export default function App() {
     async (force = false) => {
       const snapshot = syncableStateRef.current;
       const digest = buildSyncDigest(snapshot);
-      if (!force && digest === lastSyncedDigestRef.current) return;
+      if (!force && digest === lastSyncedDigestRef.current) {
+        pendingLocalPushRef.current = false;
+        return;
+      }
 
+      pushInFlightRef.current = true;
       setSyncState('syncing');
       setSyncError(null);
       try {
@@ -678,24 +694,128 @@ export default function App() {
 
         lastSyncedDigestRef.current = digest;
         const ts = data.updatedAt || Date.now();
+        lastCloudUpdatedAtRef.current = Math.max(lastCloudUpdatedAtRef.current, ts);
         setLastSyncedAt(ts);
         setSyncBackend(data.backend || null);
         setSyncState('synced');
         try {
           localStorage.setItem(STATE_UPDATED_AT_KEY, String(ts));
+          if (typeof BroadcastChannel !== 'undefined') {
+            const bc = new BroadcastChannel('tradebot_cloud_sync_v1');
+            bc.postMessage({ type: 'SYNC_PUSHED', updatedAt: ts });
+            bc.close();
+          }
         } catch {
           // ignore
         }
       } catch (err) {
         setSyncState('error');
         setSyncError(err instanceof Error ? err.message : 'Gagal sinkronisasi Cloud.');
+      } finally {
+        pushInFlightRef.current = false;
+        pendingLocalPushRef.current = false;
       }
     },
     [buildSyncDigest]
   );
 
+  const reconcileCloudStatePayload = useCallback(
+    async (
+      cloudState: any,
+      backend: 'cloudflare_d1' | 'session_memory' | null,
+      options?: { forceApply?: boolean; seedIfEmpty?: boolean; notifyOnRestore?: boolean }
+    ) => {
+      setSyncBackend(backend);
+
+      const hasMeaningfulBotData = (bot: any) =>
+        Boolean(
+          bot &&
+            typeof bot === 'object' &&
+            ((Array.isArray(bot.positions) && bot.positions.length > 0) ||
+              (Array.isArray(bot.logs) && bot.logs.length > 0) ||
+              Boolean(bot.running) ||
+              Boolean(bot.activeStrategyPlan) ||
+              (Number.isFinite(Number(bot.initialCapitalUsdt)) &&
+                Math.abs(Number(bot.initialCapitalUsdt) - 50) > 0.01) ||
+              (Number.isFinite(Number(bot.cashBalanceUsdt)) &&
+                Math.abs(Number(bot.cashBalanceUsdt) - 50) > 0.01))
+        );
+
+      if (cloudState) {
+        const localUpdatedAt = Number(localStorage.getItem(STATE_UPDATED_AT_KEY) || '0');
+        const cloudUpdatedAt = Number(cloudState.updatedAt || '0');
+        const localBot = syncableStateRef.current.capitalBotState;
+        const cloudBot = cloudState.capitalBotState;
+        const localHasBot = hasMeaningfulBotData(localBot);
+        const cloudHasBot = hasMeaningfulBotData(cloudBot);
+        const localHasQuant =
+          Array.isArray(syncableStateRef.current.quantAnalystHistory) &&
+          syncableStateRef.current.quantAnalystHistory.length > 0;
+        const cloudHasQuant =
+          Array.isArray(cloudState.quantAnalystHistory) &&
+          cloudState.quantAnalystHistory.length > 0;
+
+        const hasLocalRecords =
+          syncableStateRef.current.aiPositions.length > 0 ||
+          syncableStateRef.current.paperPositions.length > 0 ||
+          syncableStateRef.current.alerts.length > 0 ||
+          localHasBot ||
+          localHasQuant;
+
+        if (options?.forceApply || !hasLocalRecords || cloudUpdatedAt >= localUpdatedAt) {
+          const preserveLocalBot = !cloudHasBot && localHasBot;
+          applyCloudTradingState(cloudState, { preserveLocalBot });
+          const needsBackfillToCloud = preserveLocalBot || (!cloudHasQuant && localHasQuant);
+          if (needsBackfillToCloud) {
+            await pushStateToCloudD1(true);
+          } else {
+            setLastSyncedAt(cloudUpdatedAt || Date.now());
+            setSyncState('synced');
+          }
+
+          if (options?.notifyOnRestore) {
+            const botCount = Array.isArray(cloudBot?.positions) ? cloudBot.positions.length : 0;
+            const aiCount = Array.isArray(cloudState.aiPositions) ? cloudState.aiPositions.length : 0;
+            const quantCount = Array.isArray(cloudState.quantAnalystHistory)
+              ? cloudState.quantAnalystHistory.length
+              : 0;
+            setRecentAlertBanner(
+              `Data Cloud otomatis dipulihkan (Bot Modal: ${botCount} · Posisi AI: ${aiCount} · Analis: ${quantCount}).`
+            );
+          }
+        } else {
+          // Local is newer, but NEVER wipe Cloud's Bot Modal if local Bot Modal is still empty default
+          if (cloudHasBot && !localHasBot) {
+            hydrateCapitalBotRef.current?.(cloudBot);
+            syncableStateRef.current = {
+              ...syncableStateRef.current,
+              capitalBotState: cloudBot,
+            };
+          }
+          if (cloudHasQuant && !localHasQuant) {
+            const cloudHist = (cloudState.quantAnalystHistory as QuantAnalystReport[]).slice(0, 8);
+            setQuantAnalystHistory(cloudHist);
+            syncableStateRef.current = {
+              ...syncableStateRef.current,
+              quantAnalystHistory: cloudHist,
+            };
+          }
+          await pushStateToCloudD1(true);
+          setLastSyncedAt(Date.now());
+          setSyncState('synced');
+        }
+      } else if (options?.seedIfEmpty) {
+        await pushStateToCloudD1(true);
+      } else {
+        setSyncState('synced');
+      }
+      hasInitialCloudSyncRef.current = true;
+    },
+    [applyCloudTradingState, pushStateToCloudD1]
+  );
+
   const pullStateFromCloudD1 = useCallback(
-    async (options?: { forceApply?: boolean; seedIfEmpty?: boolean }) => {
+    async (options?: { forceApply?: boolean; seedIfEmpty?: boolean; notifyOnRestore?: boolean }) => {
       setSyncState('syncing');
       setSyncError(null);
       try {
@@ -714,120 +834,162 @@ export default function App() {
           throw new Error(data?.error || 'Gagal memuat data dari Cloud Database.');
         }
 
-        setSyncBackend(data.backend || null);
-
-        const hasMeaningfulBotData = (bot: any) =>
-          Boolean(
-            bot &&
-              typeof bot === 'object' &&
-              ((Array.isArray(bot.positions) && bot.positions.length > 0) ||
-                (Array.isArray(bot.logs) && bot.logs.length > 0) ||
-                Boolean(bot.running) ||
-                Boolean(bot.activeStrategyPlan) ||
-                (Number.isFinite(Number(bot.initialCapitalUsdt)) &&
-                  Math.abs(Number(bot.initialCapitalUsdt) - 50) > 0.01) ||
-                (Number.isFinite(Number(bot.cashBalanceUsdt)) &&
-                  Math.abs(Number(bot.cashBalanceUsdt) - 50) > 0.01))
-          );
-
-        if (data.state) {
-          const localUpdatedAt = Number(localStorage.getItem(STATE_UPDATED_AT_KEY) || '0');
-          const cloudUpdatedAt = Number(data.state.updatedAt || '0');
-          const localBot = syncableStateRef.current.capitalBotState;
-          const cloudBot = data.state.capitalBotState;
-          const localHasBot = hasMeaningfulBotData(localBot);
-          const cloudHasBot = hasMeaningfulBotData(cloudBot);
-          const localHasQuant =
-            Array.isArray(syncableStateRef.current.quantAnalystHistory) &&
-            syncableStateRef.current.quantAnalystHistory.length > 0;
-          const cloudHasQuant =
-            Array.isArray(data.state.quantAnalystHistory) &&
-            data.state.quantAnalystHistory.length > 0;
-
-          const hasLocalRecords =
-            syncableStateRef.current.aiPositions.length > 0 ||
-            syncableStateRef.current.paperPositions.length > 0 ||
-            syncableStateRef.current.alerts.length > 0 ||
-            localHasBot ||
-            localHasQuant;
-
-          if (options?.forceApply || !hasLocalRecords || cloudUpdatedAt >= localUpdatedAt) {
-            const preserveLocalBot = !cloudHasBot && localHasBot;
-            applyCloudTradingState(data.state, { preserveLocalBot });
-            // If Cloud had no Bot Modal or Analis history yet while local HAS active data,
-            // immediately push the preserved local Bot Modal / Analis data into Cloud D1!
-            const needsBackfillToCloud = preserveLocalBot || (!cloudHasQuant && localHasQuant);
-            if (needsBackfillToCloud) {
-              await pushStateToCloudD1(true);
-            } else {
-              setLastSyncedAt(cloudUpdatedAt || Date.now());
-              setSyncState('synced');
-            }
-          } else {
-            // Local is newer, but NEVER wipe Cloud's Bot Modal if local Bot Modal is still empty default
-            if (cloudHasBot && !localHasBot) {
-              hydrateCapitalBotRef.current?.(cloudBot);
-              syncableStateRef.current = {
-                ...syncableStateRef.current,
-                capitalBotState: cloudBot,
-              };
-            }
-            if (cloudHasQuant && !localHasQuant) {
-              const cloudHist = (data.state.quantAnalystHistory as QuantAnalystReport[]).slice(0, 8);
-              setQuantAnalystHistory(cloudHist);
-              syncableStateRef.current = {
-                ...syncableStateRef.current,
-                quantAnalystHistory: cloudHist,
-              };
-            }
-            await pushStateToCloudD1(true);
-            setLastSyncedAt(Date.now());
-            setSyncState('synced');
-          }
-        } else if (options?.seedIfEmpty) {
-          await pushStateToCloudD1(true);
-        } else {
-          setSyncState('synced');
-        }
-        hasInitialCloudSyncRef.current = true;
+        await reconcileCloudStatePayload(data.state ?? null, data.backend || null, options);
       } catch (err) {
         hasInitialCloudSyncRef.current = true;
         setSyncState('error');
         setSyncError(err instanceof Error ? err.message : 'Gagal menarik data Cloud.');
       }
     },
-    [applyCloudTradingState, pushStateToCloudD1]
+    [reconcileCloudStatePayload]
   );
 
-  const refreshAuthStatus = useCallback(async () => {
-    try {
-      const res = await fetch('/api/auth/status', { credentials: 'include' });
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        connected?: boolean;
-        user?: AuthUserProfile | null;
-        oauthConfigured?: boolean;
-        d1Configured?: boolean;
-      };
-      setOauthConfigured(Boolean(data.oauthConfigured));
-      setD1Configured(Boolean(data.d1Configured));
+  const pollRealtimeCloudUpdate = useCallback(async () => {
+    if (
+      !hasInitialCloudSyncRef.current ||
+      isHydratingCloudRef.current ||
+      pushInFlightRef.current ||
+      pendingLocalPushRef.current
+    ) {
+      return;
+    }
 
-      if (data.connected && data.user) {
-        setAuthUser(data.user);
-        await pullStateFromCloudD1({ seedIfEmpty: true });
+    try {
+      const since = lastCloudUpdatedAtRef.current;
+      const url = since > 0 ? `/api/sync/state?since=${since}` : '/api/sync/state';
+      const res = await fetch(url, {
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        changed?: boolean;
+        updatedAt?: number;
+        state?: any;
+        backend?: 'cloudflare_d1' | 'session_memory';
+      } | null;
+
+      if (!data?.ok) return;
+      if (data.backend) setSyncBackend(data.backend);
+      if (!data.changed || !data.state) return;
+
+      // Re-check race guard right before applying in case user edited locally while fetch was in flight
+      if (isHydratingCloudRef.current || pushInFlightRef.current || pendingLocalPushRef.current) {
+        return;
+      }
+
+      const remoteTs = Number(data.state.updatedAt || data.updatedAt || 0);
+      if (remoteTs > 0 && remoteTs <= lastCloudUpdatedAtRef.current) {
+        return;
+      }
+
+      const hasMeaningfulBot = (bot: any) =>
+        Boolean(
+          bot &&
+            typeof bot === 'object' &&
+            ((Array.isArray(bot.positions) && bot.positions.length > 0) ||
+              (Array.isArray(bot.logs) && bot.logs.length > 0) ||
+              Boolean(bot.running) ||
+              Boolean(bot.activeStrategyPlan) ||
+              (Number.isFinite(Number(bot.initialCapitalUsdt)) &&
+                Math.abs(Number(bot.initialCapitalUsdt) - 50) > 0.01) ||
+              (Number.isFinite(Number(bot.cashBalanceUsdt)) &&
+                Math.abs(Number(bot.cashBalanceUsdt) - 50) > 0.01))
+        );
+
+      const localHasBot = hasMeaningfulBot(syncableStateRef.current.capitalBotState);
+      const cloudHasBot = hasMeaningfulBot(data.state.capitalBotState);
+      const preserveLocalBot = !cloudHasBot && localHasBot;
+
+      applyCloudTradingState(data.state, {
+        preserveLocalBot,
+        skipActivePair: true,
+      });
+
+      if (preserveLocalBot) {
+        void pushStateToCloudD1(true);
       } else {
-        setAuthUser(null);
-        setSyncState('idle');
-        setSyncBackend(null);
-        setLastSyncedAt(null);
-        setSyncError(null);
-        hasInitialCloudSyncRef.current = false;
-        lastSyncedDigestRef.current = '';
+        setLastSyncedAt(remoteTs || Date.now());
+        setSyncState('synced');
       }
     } catch {
-      // ignore offline or static-only startup
+      // silent retry on next real-time tick
     }
-  }, [pullStateFromCloudD1]);
+  }, [applyCloudTradingState, pushStateToCloudD1]);
+
+  const refreshAuthStatus = useCallback(
+    async (opts?: { justLoggedIn?: boolean }) => {
+      try {
+        if (opts?.justLoggedIn) {
+          setSyncState('syncing');
+          setSyncError(null);
+        }
+        const res = await fetch('/api/auth/status?includeState=1', {
+          credentials: 'include',
+          cache: 'no-store',
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          connected?: boolean;
+          user?: AuthUserProfile | null;
+          oauthConfigured?: boolean;
+          d1Configured?: boolean;
+          state?: any;
+          backend?: 'cloudflare_d1' | 'session_memory' | null;
+          stateError?: string | null;
+        };
+        setOauthConfigured(Boolean(data.oauthConfigured));
+        setD1Configured(Boolean(data.d1Configured));
+
+        if (data.connected && data.user) {
+          setAuthUser(data.user);
+          let isFirstLoginOnDevice = Boolean(opts?.justLoggedIn);
+          try {
+            const prevSub = localStorage.getItem(LAST_AUTH_SUB_KEY);
+            if (!prevSub || prevSub !== data.user.sub) {
+              isFirstLoginOnDevice = true;
+            }
+            localStorage.setItem(LAST_AUTH_SUB_KEY, data.user.sub);
+          } catch {
+            // ignore storage errors
+          }
+
+          if (data.state !== undefined && !data.stateError) {
+            await reconcileCloudStatePayload(data.state, data.backend ?? null, {
+              forceApply: isFirstLoginOnDevice,
+              seedIfEmpty: true,
+              notifyOnRestore: isFirstLoginOnDevice,
+            });
+          } else {
+            await pullStateFromCloudD1({
+              forceApply: isFirstLoginOnDevice,
+              seedIfEmpty: true,
+              notifyOnRestore: isFirstLoginOnDevice,
+            });
+          }
+        } else {
+          setAuthUser(null);
+          setSyncState('idle');
+          setSyncBackend(null);
+          setLastSyncedAt(null);
+          setSyncError(null);
+          hasInitialCloudSyncRef.current = false;
+          lastSyncedDigestRef.current = '';
+          lastCloudUpdatedAtRef.current = 0;
+          pendingLocalPushRef.current = false;
+          try {
+            localStorage.removeItem(LAST_AUTH_SUB_KEY);
+          } catch {
+            // ignore
+          }
+        }
+      } catch {
+        // ignore offline or static-only startup
+      }
+    },
+    [pullStateFromCloudD1, reconcileCloudStatePayload]
+  );
 
   useEffect(() => {
     void refreshAuthStatus();
@@ -1434,9 +1596,16 @@ export default function App() {
       return;
     }
 
+    const nextDigest = buildSyncDigest(syncableStateRef.current);
+    if (nextDigest === lastSyncedDigestRef.current) {
+      pendingLocalPushRef.current = false;
+      return;
+    }
+
+    pendingLocalPushRef.current = true;
     const timer = window.setTimeout(() => {
       void pushStateToCloudD1(false);
-    }, 800);
+    }, 600);
 
     return () => window.clearTimeout(timer);
   }, [
@@ -1459,8 +1628,63 @@ export default function App() {
     aiManualLeverage,
     aiTpTarget,
     autoAiEntry,
+    buildSyncDigest,
     pushStateToCloudD1,
   ]);
+
+  // Real-Time Automatic Cloud Pull across devices & browser tabs (no manual "Tarik Cloud" needed)
+  useEffect(() => {
+    if (!authUser) return;
+
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void pollRealtimeCloudUpdate();
+      }
+    }, 4000);
+
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        void pollRealtimeCloudUpdate();
+      }
+    };
+
+    const handleOnline = () => {
+      void pollRealtimeCloudUpdate();
+    };
+
+    let bc: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel('tradebot_cloud_sync_v1');
+        bc.onmessage = (evt) => {
+          const ts = Number(evt.data?.updatedAt || 0);
+          if (ts > lastCloudUpdatedAtRef.current) {
+            void pollRealtimeCloudUpdate();
+          }
+        };
+      }
+    } catch {
+      // ignore if BroadcastChannel unavailable
+    }
+
+    window.addEventListener('focus', handleResume);
+    window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleResume);
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', handleResume);
+      window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleResume);
+      if (bc) {
+        try {
+          bc.close();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [authUser, pollRealtimeCloudUpdate]);
 
   // Best-effort keepalive flush to Cloud D1 when user closes tab or switches app
   useEffect(() => {

@@ -38,7 +38,7 @@ interface GoogleD1AuthMenuProps {
     aiPositions: number;
     quantReports: number;
   };
-  onAuthChanged: () => Promise<void>;
+  onAuthChanged: (opts?: { justLoggedIn?: boolean }) => Promise<void>;
   onSyncNow: () => Promise<void>;
   onPullNow: () => Promise<void>;
 }
@@ -132,7 +132,7 @@ export function GoogleD1AuthMenu({
         popupRef.current = null;
         setConnecting(false);
         setAuthError(null);
-        void onAuthChanged();
+        void onAuthChanged({ justLoggedIn: true });
       } else if (event.data?.type === 'OAUTH_AUTH_ERROR') {
         stopPolling();
         popupRef.current = null;
@@ -216,11 +216,11 @@ export function GoogleD1AuthMenu({
         popupRef.current = null;
         setConnecting(false);
         try {
-          await onAuthChanged();
+          await onAuthChanged({ justLoggedIn: true });
         } catch {
           // ignore transient status check failure
         }
-      }, 500);
+      }, 250);
     } catch {
       setConnecting(false);
       setAuthError('Gagal memulai login Google. Coba lagi sebentar.');
@@ -235,7 +235,7 @@ export function GoogleD1AuthMenu({
         credentials: 'include',
       });
       setMenuOpen(false);
-      await onAuthChanged();
+      await onAuthChanged({ justLoggedIn: false });
     } finally {
       setLoggingOut(false);
     }
@@ -344,7 +344,7 @@ export function GoogleD1AuthMenu({
                     d1Configured ? 'text-[var(--bull-color)]' : 'text-[var(--accent-primary)]'
                   }`}
                 >
-                  {d1Configured ? 'Tersinkron' : 'Belum Diatur'}
+                  {d1Configured ? (syncState === 'syncing' ? 'Menyinkron...' : 'Realtime Aktif') : 'Belum Diatur'}
                 </span>
               </div>
 

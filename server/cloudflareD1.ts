@@ -615,6 +615,69 @@ export async function loadUserTradingState(userSub: string): Promise<{
   };
 }
 
+export async function loadUserTradingStateIfNewer(
+  userSub: string,
+  sinceUpdatedAt: number
+): Promise<{
+  changed: boolean;
+  updatedAt: number;
+  state: SyncedTradingState | null;
+  backend: 'cloudflare_d1' | 'session_memory';
+}> {
+  if (!Number.isFinite(sinceUpdatedAt) || sinceUpdatedAt <= 0) {
+    const full = await loadUserTradingState(userSub);
+    return {
+      changed: Boolean(full.state),
+      updatedAt: full.state?.updatedAt ?? 0,
+      state: full.state,
+      backend: full.backend,
+    };
+  }
+
+  if (!isD1Configured()) {
+    const mem = fallbackUserStates.get(userSub) ?? null;
+    const memTs = mem?.updatedAt ?? 0;
+    if (!mem || memTs <= sinceUpdatedAt) {
+      return { changed: false, updatedAt: memTs, state: null, backend: 'session_memory' };
+    }
+    return { changed: true, updatedAt: memTs, state: mem, backend: 'session_memory' };
+  }
+
+  await ensureD1Schema();
+  let rows: D1QueryResultRow[];
+  const versionSql = `SELECT updated_at FROM user_trading_state WHERE user_sub = ? LIMIT 1`;
+  try {
+    rows = await queryD1(versionSql, [userSub]);
+  } catch (err) {
+    if (isMissingTableError(err)) {
+      globalD1.__d1SchemaReadyKey = undefined;
+      await ensureD1Schema(true);
+      rows = await queryD1(versionSql, [userSub]);
+    } else {
+      throw err;
+    }
+  }
+
+  const row = rows[0];
+  const remoteUpdatedAt = row ? Number(row['updated_at']) || 0 : 0;
+  if (!row || remoteUpdatedAt <= sinceUpdatedAt) {
+    return {
+      changed: false,
+      updatedAt: remoteUpdatedAt,
+      state: null,
+      backend: 'cloudflare_d1',
+    };
+  }
+
+  const full = await loadUserTradingState(userSub);
+  return {
+    changed: Boolean(full.state),
+    updatedAt: full.state?.updatedAt ?? remoteUpdatedAt,
+    state: full.state,
+    backend: full.backend,
+  };
+}
+
 async function syncTradeJournalRowsToD1(
   userSub: string,
   state: SyncedTradingState

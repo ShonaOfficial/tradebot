@@ -22,6 +22,7 @@ import {
   getRegisteredRequestD1Binding,
   isD1Configured,
   loadUserTradingState,
+  loadUserTradingStateIfNewer,
   runWithCloudflareD1Binding,
   sanitizeTradingStatePayload,
   saveUserTradingState,
@@ -594,10 +595,31 @@ export function createApiApp(): express.Express {
     }
   });
 
-  // 0c. Auth & Cloudflare D1 Status
-  app.get('/api/auth/status', (req, res) => {
+  // 0c. Auth & Cloudflare D1 Status (supports ?includeState=1 for instant 1-roundtrip login hydration)
+  app.get('/api/auth/status', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
     const user = getUserSession(sid);
+    const includeState = String(req.query?.['includeState'] || '') === '1';
+
+    let state: unknown = undefined;
+    let backend: 'cloudflare_d1' | 'session_memory' | null = null;
+    let stateError: string | null = null;
+
+    if (user && includeState) {
+      try {
+        const loaded = await loadUserTradingState(user.sub);
+        state = loaded.state;
+        backend = loaded.backend;
+      } catch (err) {
+        console.error('Inline D1 load on /api/auth/status failed:', err);
+        stateError =
+          err instanceof D1SyncError
+            ? err.publicMessage
+            : 'Gagal memuat data Cloud saat login.';
+      }
+    }
+
     res.json({
       ok: true,
       connected: Boolean(user),
@@ -608,6 +630,7 @@ export function createApiApp(): express.Express {
       ),
       d1Configured: isD1Configured(),
       redirectUri: getRedirectUri('/auth/callback'),
+      ...(includeState ? { state, backend, stateError } : {}),
     });
   });
 
@@ -623,7 +646,7 @@ export function createApiApp(): express.Express {
     res.json({ ok: true });
   });
 
-  // 0e. Cloudflare D1 SQL State Read (Authenticated Google user only)
+  // 0e. Cloudflare D1 SQL State Read (Authenticated Google user only; supports ?since=<ms> realtime check)
   app.get('/api/sync/state', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
@@ -633,10 +656,27 @@ export function createApiApp(): express.Express {
       return;
     }
 
+    const sinceRaw = Number(req.query?.['since']);
+    const since = Number.isFinite(sinceRaw) && sinceRaw > 0 ? Math.floor(sinceRaw) : 0;
+
     try {
+      if (since > 0) {
+        const result = await loadUserTradingStateIfNewer(user.sub, since);
+        res.json({
+          ok: true,
+          changed: result.changed,
+          updatedAt: result.updatedAt,
+          state: result.state,
+          backend: result.backend,
+        });
+        return;
+      }
+
       const result = await loadUserTradingState(user.sub);
       res.json({
         ok: true,
+        changed: Boolean(result.state),
+        updatedAt: result.state?.updatedAt ?? 0,
         state: result.state,
         backend: result.backend,
       });
