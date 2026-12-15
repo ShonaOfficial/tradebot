@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowUpDown,
   CheckCircle2,
   Clock,
   Download,
@@ -170,7 +171,10 @@ export const AIPositionTrackerPanel: React.FC<AIPositionTrackerPanelProps> = ({
   onSelectPair,
 }) => {
   const [viewMode, setViewMode] = useState<'ACTIVE' | 'HISTORY'>('ACTIVE');
-  const [activeSubFilter, setActiveSubFilter] = useState<'ALL' | 'OPEN' | 'PENDING'>('ALL');
+  const [activeSubFilter, setActiveSubFilter] = useState<'ALL' | 'OPEN' | 'PENDING' | 'PROFIT' | 'LOSS'>('ALL');
+  const [activeSort, setActiveSort] = useState<'DEFAULT' | 'HIGHEST_PROFIT' | 'LOWEST_LOSS'>('DEFAULT');
+  const [historyFilter, setHistoryFilter] = useState<'ALL' | 'PROFIT' | 'LOSS'>('ALL');
+  const [historySort, setHistorySort] = useState<'NEWEST' | 'HIGHEST_PROFIT' | 'LOWEST_LOSS'>('NEWEST');
   const [stakeDraft, setStakeDraft] = useState<string>(String(aiStakeUsdt));
   const [levDraft, setLevDraft] = useState<string>(String(aiManualLeverage));
 
@@ -187,17 +191,45 @@ export const AIPositionTrackerPanel: React.FC<AIPositionTrackerPanelProps> = ({
   const pendingCount = activePositions.filter((p) => p.status === 'PENDING').length;
   const closedPositions = aiPositions.filter((p) => p.status !== 'OPEN' && p.status !== 'PENDING');
 
-  // Put current pair's active AI position first so user sees it immediately
+  const activePnlMap = new Map<string, number>();
+  let activeProfitCount = 0;
+  let activeLossCount = 0;
+  for (const pos of activePositions) {
+    const { pnlUsdt } = calcLiveMetrics(pos, livePrices, currentSymbol, currentCategory, currentPrice);
+    activePnlMap.set(pos.id, pnlUsdt);
+    if (pos.status === 'OPEN') {
+      if (pnlUsdt > 0) activeProfitCount += 1;
+      else if (pnlUsdt < 0) activeLossCount += 1;
+    }
+  }
+
+  // Put current pair's active AI position first in DEFAULT mode, or sort by PnL
   const sortedActive = [...activePositions].sort((a, b) => {
+    if (activeSort === 'HIGHEST_PROFIT') {
+      const aPend = a.status === 'PENDING' ? 1 : 0;
+      const bPend = b.status === 'PENDING' ? 1 : 0;
+      if (aPend !== bPend) return aPend - bPend;
+      return (activePnlMap.get(b.id) ?? 0) - (activePnlMap.get(a.id) ?? 0) || b.createdAt - a.createdAt;
+    }
+    if (activeSort === 'LOWEST_LOSS') {
+      const aPend = a.status === 'PENDING' ? 1 : 0;
+      const bPend = b.status === 'PENDING' ? 1 : 0;
+      if (aPend !== bPend) return aPend - bPend;
+      return (activePnlMap.get(a.id) ?? 0) - (activePnlMap.get(b.id) ?? 0) || b.createdAt - a.createdAt;
+    }
     const aMatch = a.symbol === currentSymbol && a.category === currentCategory ? 1 : 0;
     const bMatch = b.symbol === currentSymbol && b.category === currentCategory ? 1 : 0;
     return bMatch - aMatch || b.createdAt - a.createdAt;
   });
 
-  const visibleActive =
-    activeSubFilter === 'ALL'
-      ? sortedActive
-      : sortedActive.filter((p) => p.status === activeSubFilter);
+  const visibleActive = sortedActive.filter((p) => {
+    if (activeSubFilter === 'ALL') return true;
+    if (activeSubFilter === 'OPEN') return p.status === 'OPEN';
+    if (activeSubFilter === 'PENDING') return p.status === 'PENDING';
+    if (activeSubFilter === 'PROFIT') return p.status === 'OPEN' && (activePnlMap.get(p.id) ?? 0) > 0;
+    if (activeSubFilter === 'LOSS') return p.status === 'OPEN' && (activePnlMap.get(p.id) ?? 0) < 0;
+    return true;
+  });
 
   const currentPairActive = sortedActive.find(
     (p) => p.symbol === currentSymbol && p.category === currentCategory
@@ -603,12 +635,61 @@ export const AIPositionTrackerPanel: React.FC<AIPositionTrackerPanelProps> = ({
                       : 'text-[var(--text-secondary)]'
                   }`}
                 >
-                  Menunggu Entry ({pendingCount})
+                  Menunggu ({pendingCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveSubFilter('PROFIT')}
+                  className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
+                    activeSubFilter === 'PROFIT'
+                      ? 'bg-[var(--bg-surface)] text-[var(--bull-color)] font-semibold shadow-sm'
+                      : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  Profit ({activeProfitCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveSubFilter('LOSS')}
+                  className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
+                    activeSubFilter === 'LOSS'
+                      ? 'bg-[var(--bg-surface)] text-[var(--bear-color)] font-semibold shadow-sm'
+                      : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  Loss ({activeLossCount})
                 </button>
               </div>
-              <span className="text-[11px] text-[var(--text-muted)]">
-                Limit AI mengeksekusi otomatis tepat saat harga menyentuh Target Entry.
-              </span>
+
+              <div className="inline-flex items-center gap-1.5 text-[11px]">
+                <ArrowUpDown className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                <div className="inline-flex items-center gap-0.5 p-0.5 bg-[var(--bg-pill)] rounded-xl border border-[var(--border-subtle)]">
+                  {(
+                    [
+                      { id: 'DEFAULT', label: 'Terbaru' },
+                      { id: 'HIGHEST_PROFIT', label: 'Profit Tertinggi' },
+                      { id: 'LOWEST_LOSS', label: 'Terendah / Loss' },
+                    ] as const
+                  ).map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setActiveSort(s.id)}
+                      className={`px-2 py-1 rounded-lg cursor-pointer transition-colors whitespace-nowrap ${
+                        activeSort === s.id
+                          ? s.id === 'HIGHEST_PROFIT'
+                            ? 'bg-[var(--bg-surface)] text-[var(--bull-color)] font-semibold shadow-sm'
+                            : s.id === 'LOWEST_LOSS'
+                              ? 'bg-[var(--bg-surface)] text-[var(--bear-color)] font-semibold shadow-sm'
+                              : 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold shadow-sm'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
 
@@ -650,8 +731,25 @@ export const AIPositionTrackerPanel: React.FC<AIPositionTrackerPanelProps> = ({
           )}
 
           {visibleActive.length === 0 && sortedActive.length > 0 && (
-            <div className="p-6 text-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] text-xs text-[var(--text-secondary)]">
-              Belum ada posisi dengan status {activeSubFilter === 'PENDING' ? 'Menunggu Entry' : 'Berjalan'}. Klik <strong className="text-[var(--text-primary)]">Cari Entry Baru (Riset Semua Koin)</strong> untuk mencari setup berkonfluensi tinggi lintas koin.
+            <div className="p-6 text-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] text-xs text-[var(--text-secondary)] space-y-2">
+              <div>
+                Belum ada posisi dengan filter{' '}
+                {activeSubFilter === 'PENDING'
+                  ? 'Menunggu'
+                  : activeSubFilter === 'PROFIT'
+                    ? 'Profit'
+                    : activeSubFilter === 'LOSS'
+                      ? 'Loss'
+                      : 'Berjalan'}
+                .
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveSubFilter('ALL')}
+                className="font-semibold text-[var(--accent-primary)] hover:underline cursor-pointer"
+              >
+                Tampilkan Semua Posisi
+              </button>
             </div>
           )}
 
@@ -1238,31 +1336,121 @@ export const AIPositionTrackerPanel: React.FC<AIPositionTrackerPanelProps> = ({
                   </div>
                 );
               })()}
-              <div className="divide-y divide-[var(--border-subtle)] max-h-[360px] overflow-y-auto">
-                {closedPositions.map((pos) => {
-                  const m = calcLiveMetrics(
-                    pos,
-                    livePrices,
-                    currentSymbol,
-                    currentCategory,
-                    currentPrice
-                  );
-                  const pnl = m.pnlUsdt;
-                  const roe = m.roePct;
-                  const statusLabel =
-                    pos.status === 'TP_HIT'
-                      ? 'Target TP Tercapai'
-                      : pos.status === 'SL_HIT'
-                        ? 'Terkena Stop Loss'
-                        : pos.status === 'LIQUIDATED'
-                          ? 'Terlikuidasi'
-                          : 'Ditutup Manual';
-                  return (
-                    <div
-                      key={pos.id}
-                      className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs font-mono-num"
+              <div className="px-4 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)]/30 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="inline-flex flex-wrap items-center gap-1 p-0.5 bg-[var(--bg-pill)] rounded-xl border border-[var(--border-subtle)]">
+                  {(
+                    [
+                      { id: 'ALL', label: `Semua (${closedPositions.length})`, tone: 'text-[var(--text-primary)]' },
+                      { id: 'PROFIT', label: `Profit (${wins})`, tone: 'text-[var(--bull-color)]' },
+                      { id: 'LOSS', label: `Loss (${losses})`, tone: 'text-[var(--bear-color)]' },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setHistoryFilter(f.id)}
+                      className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors whitespace-nowrap ${
+                        historyFilter === f.id
+                          ? `bg-[var(--bg-surface)] ${f.tone} font-semibold shadow-sm`
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
                     >
-                      <div className="space-y-0.5">
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="inline-flex items-center gap-1.5">
+                  <ArrowUpDown className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                  <div className="inline-flex items-center gap-0.5 p-0.5 bg-[var(--bg-pill)] rounded-xl border border-[var(--border-subtle)]">
+                    {(
+                      [
+                        { id: 'NEWEST', label: 'Terbaru' },
+                        { id: 'HIGHEST_PROFIT', label: 'Profit Tertinggi' },
+                        { id: 'LOWEST_LOSS', label: 'Terendah / Loss' },
+                      ] as const
+                    ).map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => setHistorySort(s.id)}
+                        className={`px-2 py-1 rounded-lg cursor-pointer transition-colors whitespace-nowrap ${
+                          historySort === s.id
+                            ? s.id === 'HIGHEST_PROFIT'
+                              ? 'bg-[var(--bg-surface)] text-[var(--bull-color)] font-semibold shadow-sm'
+                              : s.id === 'LOWEST_LOSS'
+                                ? 'bg-[var(--bg-surface)] text-[var(--bear-color)] font-semibold shadow-sm'
+                                : 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold shadow-sm'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="divide-y divide-[var(--border-subtle)] max-h-[360px] overflow-y-auto">
+                {(() => {
+                  const historyRows = closedPositions
+                    .map((pos) => ({
+                      pos,
+                      m: calcLiveMetrics(
+                        pos,
+                        livePrices,
+                        currentSymbol,
+                        currentCategory,
+                        currentPrice
+                      ),
+                    }))
+                    .filter(({ m }) => {
+                      if (historyFilter === 'PROFIT') return m.pnlUsdt > 0;
+                      if (historyFilter === 'LOSS') return m.pnlUsdt < 0;
+                      return true;
+                    })
+                    .sort((a, b) => {
+                      if (historySort === 'HIGHEST_PROFIT') {
+                        return b.m.pnlUsdt - a.m.pnlUsdt;
+                      }
+                      if (historySort === 'LOWEST_LOSS') {
+                        return a.m.pnlUsdt - b.m.pnlUsdt;
+                      }
+                      return (b.pos.closedAt || b.pos.createdAt) - (a.pos.closedAt || a.pos.createdAt);
+                    });
+
+                  if (historyRows.length === 0) {
+                    return (
+                      <div className="p-6 text-center text-xs text-[var(--text-secondary)] space-y-2">
+                        <div>Tidak ada riwayat posisi untuk filter ini.</div>
+                        <button
+                          type="button"
+                          onClick={() => setHistoryFilter('ALL')}
+                          className="font-semibold text-[var(--accent-primary)] hover:underline cursor-pointer"
+                        >
+                          Tampilkan Semua Riwayat
+                        </button>
+                      </div>
+                    );
+                  }
+
+                  return historyRows.map(({ pos, m }) => {
+                    const pnl = m.pnlUsdt;
+                    const roe = m.roePct;
+                    const statusLabel =
+                      pos.status === 'TP_HIT'
+                        ? 'Target TP Tercapai'
+                        : pos.status === 'SL_HIT'
+                          ? 'Terkena Stop Loss'
+                          : pos.status === 'LIQUIDATED'
+                            ? 'Terlikuidasi'
+                            : 'Ditutup Manual';
+                    return (
+                      <div
+                        key={pos.id}
+                        className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs font-mono-num"
+                      >
+                        <div className="space-y-0.5">
                         <div className="flex items-center gap-2 font-sans">
                           <span className="font-semibold text-[var(--text-primary)]">{pos.symbol}</span>
                           <span
@@ -1316,7 +1504,8 @@ export const AIPositionTrackerPanel: React.FC<AIPositionTrackerPanelProps> = ({
                       </div>
                     </div>
                   );
-                })}
+                  });
+                })()}
               </div>
             </>
           )}

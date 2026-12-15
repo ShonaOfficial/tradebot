@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  ArrowUpDown,
   ArrowUpRight,
   Bot,
   Clock,
@@ -87,6 +88,10 @@ export function CapitalBotPanel({
     String(botState.initialCapitalUsdt || 50)
   );
   const [activeTab, setActiveTab] = useState<'active' | 'history' | 'logs'>('active');
+  const [activeFilter, setActiveFilter] = useState<'ALL' | 'OPEN' | 'PENDING' | 'PROFIT' | 'LOSS'>('ALL');
+  const [activeSort, setActiveSort] = useState<'NEWEST' | 'HIGHEST_PROFIT' | 'LOWEST_LOSS'>('NEWEST');
+  const [historyFilter, setHistoryFilter] = useState<'ALL' | 'PROFIT' | 'LOSS'>('ALL');
+  const [historySort, setHistorySort] = useState<'NEWEST' | 'HIGHEST_PROFIT' | 'LOWEST_LOSS'>('NEWEST');
 
   useEffect(() => {
     setCapitalInput(String(botState.initialCapitalUsdt));
@@ -94,6 +99,103 @@ export function CapitalBotPanel({
 
   const parsedCapital = Math.max(5, Math.min(1_000_000, Number(capitalInput) || 50));
   const isProfitable = metrics.netPnlUsdt >= 0;
+
+  const enrichedActivePositions = useMemo(() => {
+    return metrics.activePositions.map((pos) => {
+      const livePx = livePrices[`linear:${pos.symbol}`] || pos.entryPrice;
+      const isPending = pos.status === 'PENDING';
+      const grossPnl = isPending
+        ? 0
+        : (pos.side === 'LONG' ? livePx - pos.entryPrice : pos.entryPrice - livePx) * pos.quantity;
+      const estCloseFee = isPending
+        ? 0
+        : calcCloseFeeUsdt(livePx, pos.quantity, 'TAKER', pos.makerFeeRate, pos.takerFeeRate);
+      const netPnl = isPending ? 0 : grossPnl - pos.openFeeUsdt - estCloseFee;
+      const roePct = pos.marginUsdt > 0 ? (netPnl / pos.marginUsdt) * 100 : 0;
+      const notionalUsdt = pos.marginUsdt * pos.leverage;
+      return { pos, livePx, isPending, netPnl, roePct, notionalUsdt };
+    });
+  }, [metrics.activePositions, livePrices]);
+
+  const activeCounts = useMemo(() => {
+    let open = 0;
+    let pending = 0;
+    let profit = 0;
+    let loss = 0;
+    for (const item of enrichedActivePositions) {
+      if (item.isPending) {
+        pending += 1;
+      } else {
+        open += 1;
+        if (item.netPnl > 0) profit += 1;
+        else if (item.netPnl < 0) loss += 1;
+      }
+    }
+    return { all: enrichedActivePositions.length, open, pending, profit, loss };
+  }, [enrichedActivePositions]);
+
+  const visibleActivePositions = useMemo(() => {
+    const filtered = enrichedActivePositions.filter((item) => {
+      if (activeFilter === 'OPEN') return !item.isPending;
+      if (activeFilter === 'PENDING') return item.isPending;
+      if (activeFilter === 'PROFIT') return !item.isPending && item.netPnl > 0;
+      if (activeFilter === 'LOSS') return !item.isPending && item.netPnl < 0;
+      return true;
+    });
+
+    const sorted = [...filtered];
+    if (activeSort === 'HIGHEST_PROFIT') {
+      sorted.sort((a, b) => {
+        if (a.isPending !== b.isPending) return a.isPending ? 1 : -1;
+        return b.netPnl - a.netPnl || b.pos.createdAt - a.pos.createdAt;
+      });
+    } else if (activeSort === 'LOWEST_LOSS') {
+      sorted.sort((a, b) => {
+        if (a.isPending !== b.isPending) return a.isPending ? 1 : -1;
+        return a.netPnl - b.netPnl || b.pos.createdAt - a.pos.createdAt;
+      });
+    } else {
+      sorted.sort((a, b) => b.pos.createdAt - a.pos.createdAt);
+    }
+    return sorted;
+  }, [enrichedActivePositions, activeFilter, activeSort]);
+
+  const historyCounts = useMemo(() => {
+    let profit = 0;
+    let loss = 0;
+    for (const pos of metrics.closedPositions) {
+      const pnl = pos.realizedPnlUsdt ?? 0;
+      if (pnl > 0) profit += 1;
+      else if (pnl < 0) loss += 1;
+    }
+    return { all: metrics.closedPositions.length, profit, loss };
+  }, [metrics.closedPositions]);
+
+  const visibleClosedPositions = useMemo(() => {
+    const filtered = metrics.closedPositions.filter((pos) => {
+      const pnl = pos.realizedPnlUsdt ?? 0;
+      if (historyFilter === 'PROFIT') return pnl > 0;
+      if (historyFilter === 'LOSS') return pnl < 0;
+      return true;
+    });
+    const sorted = [...filtered];
+    if (historySort === 'HIGHEST_PROFIT') {
+      sorted.sort(
+        (a, b) =>
+          (b.realizedPnlUsdt ?? 0) - (a.realizedPnlUsdt ?? 0) ||
+          (b.closedAt || b.createdAt) - (a.closedAt || a.createdAt)
+      );
+    } else if (historySort === 'LOWEST_LOSS') {
+      sorted.sort(
+        (a, b) =>
+          (a.realizedPnlUsdt ?? 0) - (b.realizedPnlUsdt ?? 0) ||
+          (b.closedAt || b.createdAt) - (a.closedAt || a.createdAt)
+      );
+    } else {
+      sorted.sort((a, b) => (b.closedAt || b.createdAt) - (a.closedAt || a.createdAt));
+    }
+    return sorted;
+  }, [metrics.closedPositions, historyFilter, historySort]);
 
   return (
     <section
@@ -406,6 +508,65 @@ export function CapitalBotPanel({
         {/* TAB 1: Active Futures Positions */}
         {activeTab === 'active' && (
           <div className="divide-y divide-[var(--border-subtle)]">
+            {metrics.activePositions.length > 0 && (
+              <div className="px-4 py-2.5 bg-[var(--bg-surface-elevated)]/40 flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] text-[11px]">
+                  {(
+                    [
+                      { id: 'ALL', label: `Semua (${activeCounts.all})`, tone: 'text-[var(--text-primary)]' },
+                      { id: 'OPEN', label: `Aktif (${activeCounts.open})`, tone: 'text-[var(--text-primary)]' },
+                      { id: 'PENDING', label: `Menunggu (${activeCounts.pending})`, tone: 'text-sky-400' },
+                      { id: 'PROFIT', label: `Profit (${activeCounts.profit})`, tone: 'text-[var(--bull-color)]' },
+                      { id: 'LOSS', label: `Loss (${activeCounts.loss})`, tone: 'text-[var(--bear-color)]' },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setActiveFilter(f.id)}
+                      className={`px-2.5 py-1 rounded-lg font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        activeFilter === f.id
+                          ? `bg-[var(--bg-surface)] ${f.tone} font-semibold shadow-sm`
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="inline-flex items-center gap-1.5 text-[11px]">
+                  <ArrowUpDown className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)]">
+                    {(
+                      [
+                        { id: 'NEWEST', label: 'Terbaru' },
+                        { id: 'HIGHEST_PROFIT', label: 'Profit Tertinggi' },
+                        { id: 'LOWEST_LOSS', label: 'Terendah / Loss' },
+                      ] as const
+                    ).map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => setActiveSort(s.id)}
+                        className={`px-2 py-1 rounded-lg font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                          activeSort === s.id
+                            ? s.id === 'HIGHEST_PROFIT'
+                              ? 'bg-[var(--bg-surface)] text-[var(--bull-color)] font-semibold shadow-sm'
+                              : s.id === 'LOWEST_LOSS'
+                                ? 'bg-[var(--bg-surface)] text-[var(--bear-color)] font-semibold shadow-sm'
+                                : 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold shadow-sm'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {metrics.activePositions.length === 0 ? (
               <div className="px-6 py-10 text-center space-y-2">
                 <div className="text-sm font-semibold text-[var(--text-primary)]">
@@ -421,27 +582,21 @@ export function CapitalBotPanel({
                     : `Klik "Jalankan Bot ($${parsedCapital.toFixed(0)}) — 1x Klik" di atas agar bot langsung meneliti semua kontrak Futures dan mengelola modal Anda secara otomatis.`}
                 </p>
               </div>
+            ) : visibleActivePositions.length === 0 ? (
+              <div className="px-6 py-8 text-center space-y-2">
+                <div className="text-xs text-[var(--text-secondary)]">
+                  Tidak ada posisi yang cocok dengan filter ini saat ini.
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveFilter('ALL')}
+                  className="text-xs font-semibold text-[var(--accent-primary)] hover:underline cursor-pointer"
+                >
+                  Tampilkan Semua Posisi
+                </button>
+              </div>
             ) : (
-              metrics.activePositions.map((pos) => {
-                const livePx = livePrices[`linear:${pos.symbol}`] || pos.entryPrice;
-                const isPending = pos.status === 'PENDING';
-                const grossPnl = isPending
-                  ? 0
-                  : (pos.side === 'LONG' ? livePx - pos.entryPrice : pos.entryPrice - livePx) *
-                    pos.quantity;
-                const estCloseFee = isPending
-                  ? 0
-                  : calcCloseFeeUsdt(
-                      livePx,
-                      pos.quantity,
-                      'TAKER',
-                      pos.makerFeeRate,
-                      pos.takerFeeRate
-                    );
-                const netPnl = isPending ? 0 : grossPnl - pos.openFeeUsdt - estCloseFee;
-                const roePct = pos.marginUsdt > 0 ? (netPnl / pos.marginUsdt) * 100 : 0;
-                const notionalUsdt = pos.marginUsdt * pos.leverage;
-
+              visibleActivePositions.map(({ pos, livePx, isPending, netPnl, roePct, notionalUsdt }) => {
                 return (
                   <div key={pos.id} className="p-4 sm:p-5 space-y-3">
                     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -604,13 +759,84 @@ export function CapitalBotPanel({
 
         {/* TAB 2: Closed Trade History */}
         {activeTab === 'history' && (
-          <div className="divide-y divide-[var(--border-subtle)] max-h-[460px] overflow-y-auto">
-            {metrics.closedPositions.length === 0 ? (
-              <div className="px-6 py-10 text-center text-xs text-[var(--text-secondary)]">
-                Belum ada riwayat trade selesai dari Bot Modal.
+          <div>
+            {metrics.closedPositions.length > 0 && (
+              <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)]/40 flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] text-[11px]">
+                  {(
+                    [
+                      { id: 'ALL', label: `Semua (${historyCounts.all})`, tone: 'text-[var(--text-primary)]' },
+                      { id: 'PROFIT', label: `Profit (${historyCounts.profit})`, tone: 'text-[var(--bull-color)]' },
+                      { id: 'LOSS', label: `Loss (${historyCounts.loss})`, tone: 'text-[var(--bear-color)]' },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setHistoryFilter(f.id)}
+                      className={`px-2.5 py-1 rounded-lg font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        historyFilter === f.id
+                          ? `bg-[var(--bg-surface)] ${f.tone} font-semibold shadow-sm`
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="inline-flex items-center gap-1.5 text-[11px]">
+                  <ArrowUpDown className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)]">
+                    {(
+                      [
+                        { id: 'NEWEST', label: 'Terbaru' },
+                        { id: 'HIGHEST_PROFIT', label: 'Profit Tertinggi' },
+                        { id: 'LOWEST_LOSS', label: 'Terendah / Loss' },
+                      ] as const
+                    ).map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => setHistorySort(s.id)}
+                        className={`px-2 py-1 rounded-lg font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                          historySort === s.id
+                            ? s.id === 'HIGHEST_PROFIT'
+                              ? 'bg-[var(--bg-surface)] text-[var(--bull-color)] font-semibold shadow-sm'
+                              : s.id === 'LOWEST_LOSS'
+                                ? 'bg-[var(--bg-surface)] text-[var(--bear-color)] font-semibold shadow-sm'
+                                : 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold shadow-sm'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
-            ) : (
-              metrics.closedPositions.map((pos) => {
+            )}
+
+            <div className="divide-y divide-[var(--border-subtle)] max-h-[460px] overflow-y-auto">
+              {metrics.closedPositions.length === 0 ? (
+                <div className="px-6 py-10 text-center text-xs text-[var(--text-secondary)]">
+                  Belum ada riwayat trade selesai dari Bot Modal.
+                </div>
+              ) : visibleClosedPositions.length === 0 ? (
+                <div className="px-6 py-8 text-center space-y-2">
+                  <div className="text-xs text-[var(--text-secondary)]">
+                    Tidak ada riwayat trade yang cocok dengan filter ini.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setHistoryFilter('ALL')}
+                    className="text-xs font-semibold text-[var(--accent-primary)] hover:underline cursor-pointer"
+                  >
+                    Tampilkan Semua Riwayat
+                  </button>
+                </div>
+              ) : (
+                visibleClosedPositions.map((pos) => {
                 const pnl = pos.realizedPnlUsdt ?? 0;
                 const roe = pos.marginUsdt > 0 ? (pnl / pos.marginUsdt) * 100 : 0;
                 const statusLabel =
@@ -678,6 +904,7 @@ export function CapitalBotPanel({
                 );
               })
             )}
+            </div>
           </div>
         )}
 
