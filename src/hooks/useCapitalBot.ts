@@ -1318,29 +1318,29 @@ export function useCapitalBot(params: {
   const hydrateBotState = useCallback(
     (cloudBot: Partial<CapitalBotState> | null | undefined) => {
       if (!cloudBot || typeof cloudBot !== 'object') return;
-      const initCap =
-        typeof cloudBot.initialCapitalUsdt === 'number' &&
-        Number.isFinite(cloudBot.initialCapitalUsdt) &&
-        cloudBot.initialCapitalUsdt >= 5
-          ? cloudBot.initialCapitalUsdt
-          : 50;
-      const cashBal =
-        typeof cloudBot.cashBalanceUsdt === 'number' &&
-        Number.isFinite(cloudBot.cashBalanceUsdt)
-          ? Math.max(0, cloudBot.cashBalanceUsdt)
-          : initCap;
+      const rawInitCap = Number(cloudBot.initialCapitalUsdt);
+      const rawCashBal = Number(cloudBot.cashBalanceUsdt);
+      const initCap = Number.isFinite(rawInitCap) && rawInitCap >= 1 ? rawInitCap : 50;
+      const cashBal = Number.isFinite(rawCashBal) && rawCashBal >= 0 ? rawCashBal : initCap;
       const nextState: CapitalBotState = {
         running: Boolean(cloudBot.running),
         initialCapitalUsdt: initCap,
         cashBalanceUsdt: cashBal,
-        startedAt: typeof cloudBot.startedAt === 'number' ? cloudBot.startedAt : null,
-        lastScanAt: typeof cloudBot.lastScanAt === 'number' ? cloudBot.lastScanAt : null,
-        totalScans: typeof cloudBot.totalScans === 'number' ? cloudBot.totalScans : 0,
+        startedAt: Number.isFinite(Number(cloudBot.startedAt)) ? Number(cloudBot.startedAt) : null,
+        lastScanAt: Number.isFinite(Number(cloudBot.lastScanAt)) ? Number(cloudBot.lastScanAt) : null,
+        totalScans: Number.isFinite(Number(cloudBot.totalScans))
+          ? Math.max(0, Math.floor(Number(cloudBot.totalScans)))
+          : 0,
         positions: Array.isArray(cloudBot.positions) ? cloudBot.positions.slice(0, 120) : [],
         logs: Array.isArray(cloudBot.logs) ? cloudBot.logs.slice(0, 60) : [],
         activeStrategyPlan: cloudBot.activeStrategyPlan ?? null,
       };
       stateRef.current = nextState;
+      try {
+        localStorage.setItem(CAPITAL_BOT_STORAGE_KEY, JSON.stringify(nextState));
+      } catch {
+        // ignore storage quota errors
+      }
       setBotState(nextState);
     },
     []

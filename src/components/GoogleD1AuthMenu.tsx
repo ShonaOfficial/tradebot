@@ -32,6 +32,12 @@ interface GoogleD1AuthMenuProps {
   syncBackend: 'cloudflare_d1' | 'session_memory' | null;
   lastSyncedAt: number | null;
   syncError: string | null;
+  syncCounts?: {
+    botModalPositions: number;
+    botModalEquity: number;
+    aiPositions: number;
+    quantReports: number;
+  };
   onAuthChanged: () => Promise<void>;
   onSyncNow: () => Promise<void>;
   onPullNow: () => Promise<void>;
@@ -76,6 +82,7 @@ export function GoogleD1AuthMenu({
   syncBackend,
   lastSyncedAt,
   syncError,
+  syncCounts,
   onAuthChanged,
   onSyncNow,
   onPullNow,
@@ -345,6 +352,13 @@ export function GoogleD1AuthMenu({
                 <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
                   <span>Sinkron terakhir</span>
                   <span className="font-mono">{formattedLastSync}</span>
+                </div>
+              )}
+
+              {syncCounts && (
+                <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)] pt-1 border-t border-[var(--border-subtle)]/60">
+                  <span>Bot Modal: {syncCounts.botModalPositions} (${syncCounts.botModalEquity.toFixed(0)})</span>
+                  <span>AI: {syncCounts.aiPositions} · Analis: {syncCounts.quantReports}</span>
                 </div>
               )}
 

@@ -342,10 +342,19 @@ async function queryD1(
   return queryD1ViaRestApi(sql, safeParams);
 }
 
-const CLOUDFLARE_D1_MIGRATION_STATEMENTS: string[] = [
-  `ALTER TABLE user_trading_state ADD COLUMN capital_bot_json TEXT DEFAULT 'null'`,
-  `ALTER TABLE user_trading_state ADD COLUMN quant_history_json TEXT DEFAULT '[]'`,
-  `ALTER TABLE user_trading_state ADD COLUMN quant_wait_guard_json TEXT DEFAULT '{}'`,
+const REQUIRED_TRADING_STATE_COLUMNS: Array<{ name: string; alterSql: string }> = [
+  {
+    name: 'capital_bot_json',
+    alterSql: `ALTER TABLE user_trading_state ADD COLUMN capital_bot_json TEXT`,
+  },
+  {
+    name: 'quant_history_json',
+    alterSql: `ALTER TABLE user_trading_state ADD COLUMN quant_history_json TEXT`,
+  },
+  {
+    name: 'quant_wait_guard_json',
+    alterSql: `ALTER TABLE user_trading_state ADD COLUMN quant_wait_guard_json TEXT`,
+  },
 ];
 
 export async function ensureD1Schema(force = false): Promise<void> {
@@ -353,20 +362,34 @@ export async function ensureD1Schema(force = false): Promise<void> {
   const cfg = getD1Config();
   if (!binding && !cfg.configured) return;
 
-  const key = binding ? 'worker-binding-v2' : `${cfg.accountId}:${cfg.databaseId}:v2`;
+  const key = binding ? 'worker-binding-v3' : `${cfg.accountId}:${cfg.databaseId}:v3`;
   if (!force && globalD1.__d1SchemaReadyKey === key) return;
 
   for (const stmt of CLOUDFLARE_D1_SCHEMA_STATEMENTS) {
     await queryD1(stmt, []);
   }
-  // Safe idempotent column migrations for existing tradebot-db tables (ignore duplicate column errors)
-  for (const alterStmt of CLOUDFLARE_D1_MIGRATION_STATEMENTS) {
+
+  // Inspect existing columns via PRAGMA table_info so we only ALTER truly missing columns
+  let existingCols = new Set<string>();
+  try {
+    const infoRows = await queryD1(`PRAGMA table_info(user_trading_state)`, []);
+    existingCols = new Set(
+      infoRows
+        .map((r) => String(r['name'] ?? '').trim().toLowerCase())
+        .filter((n) => n.length > 0)
+    );
+  } catch (err) {
+    console.warn('D1 PRAGMA table_info notice:', err);
+  }
+
+  for (const col of REQUIRED_TRADING_STATE_COLUMNS) {
+    if (existingCols.size > 0 && existingCols.has(col.name)) continue;
     try {
-      await queryD1(alterStmt, []);
+      await queryD1(col.alterSql, []);
     } catch (err) {
       const msg = err instanceof Error ? err.message.toLowerCase() : String(err || '').toLowerCase();
       if (!msg.includes('duplicate column') && !msg.includes('already exists')) {
-        console.warn('Non-fatal D1 migration notice:', msg);
+        throw err;
       }
     }
   }
@@ -375,7 +398,11 @@ export async function ensureD1Schema(force = false): Promise<void> {
 
 function isMissingTableError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message.toLowerCase() : String(err || '').toLowerCase();
-  return msg.includes('no such table') || msg.includes('no such column');
+  return (
+    msg.includes('no such table') ||
+    msg.includes('no such column') ||
+    msg.includes('has no column named')
+  );
 }
 
 export async function upsertGoogleUserInD1(user: GoogleSessionUser): Promise<boolean> {
@@ -444,7 +471,7 @@ export function sanitizeTradingStatePayload(raw: unknown): SyncedTradingState | 
     const cashBal = Number(rawBot['cashBalanceUsdt']);
     capitalBotState = {
       running: Boolean(rawBot['running']),
-      initialCapitalUsdt: Number.isFinite(initCap) && initCap >= 5 ? Math.min(1_000_000, initCap) : 50,
+      initialCapitalUsdt: Number.isFinite(initCap) && initCap >= 1 ? Math.min(1_000_000, initCap) : 50,
       cashBalanceUsdt: Number.isFinite(cashBal) && cashBal >= 0 ? Math.min(10_000_000, cashBal) : 50,
       startedAt: Number.isFinite(Number(rawBot['startedAt'])) ? Number(rawBot['startedAt']) : null,
       lastScanAt: Number.isFinite(Number(rawBot['lastScanAt'])) ? Number(rawBot['lastScanAt']) : null,
@@ -593,7 +620,7 @@ async function syncTradeJournalRowsToD1(
   state: SyncedTradingState
 ): Promise<void> {
   const now = Date.now();
-  const records: Array<{
+  type JournalRec = {
     id: string;
     source: 'AI' | 'PAPER' | 'CAPITAL_BOT';
     symbol: string;
@@ -608,42 +635,15 @@ async function syncTradeJournalRowsToD1(
     realizedPnlUsdt: number | null;
     createdAt: number;
     closedAt: number | null;
-  }> = [];
-
-  for (const item of state.aiPositions.slice(0, 60)) {
-    if (!item || typeof item !== 'object') continue;
-    const p = item as Record<string, unknown>;
-    const id = typeof p['id'] === 'string' ? p['id'].slice(0, 80) : '';
-    const symbol = typeof p['symbol'] === 'string' ? p['symbol'].slice(0, 36) : '';
-    const entryPrice = Number(p['entryPrice']);
-    if (!id || !symbol || !Number.isFinite(entryPrice)) continue;
-
-    records.push({
-      id,
-      source: 'AI',
-      symbol,
-      category: typeof p['category'] === 'string' ? p['category'].slice(0, 20) : 'linear',
-      side: typeof p['side'] === 'string' ? p['side'].slice(0, 16) : 'LONG',
-      status: typeof p['status'] === 'string' ? p['status'].slice(0, 24) : 'OPEN',
-      entryPrice,
-      stopLoss: Number.isFinite(Number(p['stopLoss'])) ? Number(p['stopLoss']) : null,
-      takeProfit: Number.isFinite(Number(p['takeProfit1'])) ? Number(p['takeProfit1']) : null,
-      leverage: Number.isFinite(Number(p['leverage'])) ? Number(p['leverage']) : null,
-      marginUsdt: Number.isFinite(Number(p['marginUsdt'])) ? Number(p['marginUsdt']) : null,
-      realizedPnlUsdt: Number.isFinite(Number(p['realizedPnl']))
-        ? Number(p['realizedPnl'])
-        : Number.isFinite(Number(p['realizedPnlUsdt']))
-          ? Number(p['realizedPnlUsdt'])
-          : null,
-      createdAt: Number.isFinite(Number(p['createdAt'])) ? Math.floor(Number(p['createdAt'])) : now,
-      closedAt: Number.isFinite(Number(p['closedAt'])) ? Math.floor(Number(p['closedAt'])) : null,
-    });
-  }
+  };
+  const botRecords: JournalRec[] = [];
+  const aiRecords: JournalRec[] = [];
+  const paperRecords: JournalRec[] = [];
 
   const botPositions = Array.isArray(state.capitalBotState?.['positions'])
     ? (state.capitalBotState?.['positions'] as unknown[])
     : [];
-  for (const item of botPositions.slice(0, 60)) {
+  for (const item of botPositions.slice(0, 25)) {
     if (!item || typeof item !== 'object') continue;
     const p = item as Record<string, unknown>;
     const id = typeof p['id'] === 'string' ? p['id'].slice(0, 80) : '';
@@ -651,7 +651,7 @@ async function syncTradeJournalRowsToD1(
     const entryPrice = Number(p['entryPrice']);
     if (!id || !symbol || !Number.isFinite(entryPrice)) continue;
 
-    records.push({
+    botRecords.push({
       id,
       source: 'CAPITAL_BOT',
       symbol,
@@ -675,7 +675,7 @@ async function syncTradeJournalRowsToD1(
     });
   }
 
-  for (const item of state.paperPositions.slice(0, 60)) {
+  for (const item of state.aiPositions.slice(0, 20)) {
     if (!item || typeof item !== 'object') continue;
     const p = item as Record<string, unknown>;
     const id = typeof p['id'] === 'string' ? p['id'].slice(0, 80) : '';
@@ -683,7 +683,37 @@ async function syncTradeJournalRowsToD1(
     const entryPrice = Number(p['entryPrice']);
     if (!id || !symbol || !Number.isFinite(entryPrice)) continue;
 
-    records.push({
+    aiRecords.push({
+      id,
+      source: 'AI',
+      symbol,
+      category: typeof p['category'] === 'string' ? p['category'].slice(0, 20) : 'linear',
+      side: typeof p['side'] === 'string' ? p['side'].slice(0, 16) : 'LONG',
+      status: typeof p['status'] === 'string' ? p['status'].slice(0, 24) : 'OPEN',
+      entryPrice,
+      stopLoss: Number.isFinite(Number(p['stopLoss'])) ? Number(p['stopLoss']) : null,
+      takeProfit: Number.isFinite(Number(p['takeProfit1'])) ? Number(p['takeProfit1']) : null,
+      leverage: Number.isFinite(Number(p['leverage'])) ? Number(p['leverage']) : null,
+      marginUsdt: Number.isFinite(Number(p['marginUsdt'])) ? Number(p['marginUsdt']) : null,
+      realizedPnlUsdt: Number.isFinite(Number(p['realizedPnl']))
+        ? Number(p['realizedPnl'])
+        : Number.isFinite(Number(p['realizedPnlUsdt']))
+          ? Number(p['realizedPnlUsdt'])
+          : null,
+      createdAt: Number.isFinite(Number(p['createdAt'])) ? Math.floor(Number(p['createdAt'])) : now,
+      closedAt: Number.isFinite(Number(p['closedAt'])) ? Math.floor(Number(p['closedAt'])) : null,
+    });
+  }
+
+  for (const item of state.paperPositions.slice(0, 10)) {
+    if (!item || typeof item !== 'object') continue;
+    const p = item as Record<string, unknown>;
+    const id = typeof p['id'] === 'string' ? p['id'].slice(0, 80) : '';
+    const symbol = typeof p['symbol'] === 'string' ? p['symbol'].slice(0, 36) : '';
+    const entryPrice = Number(p['entryPrice']);
+    if (!id || !symbol || !Number.isFinite(entryPrice)) continue;
+
+    paperRecords.push({
       id,
       source: 'PAPER',
       symbol,
@@ -701,8 +731,9 @@ async function syncTradeJournalRowsToD1(
     });
   }
 
-  // Upsert latest trade records into normalized SQL table (capped to recent 40 per sync for D1 write quota efficiency)
-  for (const rec of records.slice(0, 40)) {
+  // Upsert balanced latest trade records (CAPITAL_BOT prioritized so AI positions never starve Bot Modal rows)
+  const records = [...botRecords, ...aiRecords, ...paperRecords].slice(0, 50);
+  for (const rec of records) {
     await queryD1(
       `INSERT INTO trade_journal_records (
         id, user_sub, source, symbol, category, side, status,

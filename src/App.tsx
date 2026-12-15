@@ -527,7 +527,7 @@ export default function App() {
   });
 
   const applyCloudTradingState = useCallback(
-    (cloud: any) => {
+    (cloud: any, opts?: { preserveLocalBot?: boolean }) => {
       if (!cloud || typeof cloud !== 'object') return;
       isHydratingCloudRef.current = true;
 
@@ -567,7 +567,11 @@ export default function App() {
         if (Array.isArray(cloud.aiPositions)) {
           setAiPositions(cloud.aiPositions as AITradePosition[]);
         }
-        if (cloud.capitalBotState && typeof cloud.capitalBotState === 'object') {
+        if (
+          !opts?.preserveLocalBot &&
+          cloud.capitalBotState &&
+          typeof cloud.capitalBotState === 'object'
+        ) {
           hydrateCapitalBotRef.current?.(cloud.capitalBotState);
         }
         if (Array.isArray(cloud.quantAnalystHistory)) {
@@ -624,11 +628,11 @@ export default function App() {
           alerts: cloud.alerts,
           paperPositions: cloud.paperPositions,
           aiPositions: cloud.aiPositions,
-          capitalBotState: cloud.capitalBotState ?? syncableStateRef.current.capitalBotState,
+          capitalBotState: cloud.capitalBotState ?? null,
           quantAnalystHistory: Array.isArray(cloud.quantAnalystHistory)
             ? cloud.quantAnalystHistory
-            : syncableStateRef.current.quantAnalystHistory,
-          quantWaitGuard: cloud.quantWaitGuard ?? syncableStateRef.current.quantWaitGuard,
+            : [],
+          quantWaitGuard: cloud.quantWaitGuard ?? {},
           preferences: cloud.preferences,
         });
 
@@ -695,7 +699,10 @@ export default function App() {
       setSyncState('syncing');
       setSyncError(null);
       try {
-        const res = await fetch('/api/sync/state', { credentials: 'include' });
+        const res = await fetch('/api/sync/state', {
+          credentials: 'include',
+          cache: 'no-store',
+        });
         const data = (await res.json().catch(() => null)) as {
           ok?: boolean;
           state?: any;
@@ -709,26 +716,74 @@ export default function App() {
 
         setSyncBackend(data.backend || null);
 
+        const hasMeaningfulBotData = (bot: any) =>
+          Boolean(
+            bot &&
+              typeof bot === 'object' &&
+              ((Array.isArray(bot.positions) && bot.positions.length > 0) ||
+                (Array.isArray(bot.logs) && bot.logs.length > 0) ||
+                Boolean(bot.running) ||
+                Boolean(bot.activeStrategyPlan) ||
+                (Number.isFinite(Number(bot.initialCapitalUsdt)) &&
+                  Math.abs(Number(bot.initialCapitalUsdt) - 50) > 0.01) ||
+                (Number.isFinite(Number(bot.cashBalanceUsdt)) &&
+                  Math.abs(Number(bot.cashBalanceUsdt) - 50) > 0.01))
+          );
+
         if (data.state) {
           const localUpdatedAt = Number(localStorage.getItem(STATE_UPDATED_AT_KEY) || '0');
           const cloudUpdatedAt = Number(data.state.updatedAt || '0');
           const localBot = syncableStateRef.current.capitalBotState;
+          const cloudBot = data.state.capitalBotState;
+          const localHasBot = hasMeaningfulBotData(localBot);
+          const cloudHasBot = hasMeaningfulBotData(cloudBot);
+          const localHasQuant =
+            Array.isArray(syncableStateRef.current.quantAnalystHistory) &&
+            syncableStateRef.current.quantAnalystHistory.length > 0;
+          const cloudHasQuant =
+            Array.isArray(data.state.quantAnalystHistory) &&
+            data.state.quantAnalystHistory.length > 0;
+
           const hasLocalRecords =
             syncableStateRef.current.aiPositions.length > 0 ||
             syncableStateRef.current.paperPositions.length > 0 ||
             syncableStateRef.current.alerts.length > 0 ||
-            (Array.isArray(localBot?.positions) && localBot.positions.length > 0) ||
-            (Array.isArray(localBot?.logs) && localBot.logs.length > 0) ||
-            (Array.isArray(syncableStateRef.current.quantAnalystHistory) &&
-              syncableStateRef.current.quantAnalystHistory.length > 0);
+            localHasBot ||
+            localHasQuant;
 
           if (options?.forceApply || !hasLocalRecords || cloudUpdatedAt >= localUpdatedAt) {
-            applyCloudTradingState(data.state);
+            const preserveLocalBot = !cloudHasBot && localHasBot;
+            applyCloudTradingState(data.state, { preserveLocalBot });
+            // If Cloud had no Bot Modal or Analis history yet while local HAS active data,
+            // immediately push the preserved local Bot Modal / Analis data into Cloud D1!
+            const needsBackfillToCloud = preserveLocalBot || (!cloudHasQuant && localHasQuant);
+            if (needsBackfillToCloud) {
+              await pushStateToCloudD1(true);
+            } else {
+              setLastSyncedAt(cloudUpdatedAt || Date.now());
+              setSyncState('synced');
+            }
           } else {
+            // Local is newer, but NEVER wipe Cloud's Bot Modal if local Bot Modal is still empty default
+            if (cloudHasBot && !localHasBot) {
+              hydrateCapitalBotRef.current?.(cloudBot);
+              syncableStateRef.current = {
+                ...syncableStateRef.current,
+                capitalBotState: cloudBot,
+              };
+            }
+            if (cloudHasQuant && !localHasQuant) {
+              const cloudHist = (data.state.quantAnalystHistory as QuantAnalystReport[]).slice(0, 8);
+              setQuantAnalystHistory(cloudHist);
+              syncableStateRef.current = {
+                ...syncableStateRef.current,
+                quantAnalystHistory: cloudHist,
+              };
+            }
             await pushStateToCloudD1(true);
+            setLastSyncedAt(Date.now());
+            setSyncState('synced');
           }
-          setLastSyncedAt(cloudUpdatedAt || Date.now());
-          setSyncState('synced');
         } else if (options?.seedIfEmpty) {
           await pushStateToCloudD1(true);
         } else {
@@ -1357,10 +1412,18 @@ export default function App() {
     },
   };
 
+  const hasMountedSyncTrackerRef = useRef<boolean>(false);
+
   // Automatic debounced Cloud D1 sync whenever ANY trading, Bot Modal, Posisi AI, Analis, or preference changes
   useEffect(() => {
+    // Never overwrite STATE_UPDATED_AT_KEY on initial mount before initial Cloud pull finishes
+    if (!hasMountedSyncTrackerRef.current) {
+      hasMountedSyncTrackerRef.current = true;
+      return;
+    }
+
     try {
-      if (!isHydratingCloudRef.current) {
+      if (!isHydratingCloudRef.current && (!authUser || hasInitialCloudSyncRef.current)) {
         localStorage.setItem(STATE_UPDATED_AT_KEY, String(Date.now()));
       }
     } catch {
@@ -1373,7 +1436,7 @@ export default function App() {
 
     const timer = window.setTimeout(() => {
       void pushStateToCloudD1(false);
-    }, 1500);
+    }, 800);
 
     return () => window.clearTimeout(timer);
   }, [
@@ -2914,6 +2977,12 @@ export default function App() {
               syncBackend={syncBackend}
               lastSyncedAt={lastSyncedAt}
               syncError={syncError}
+              syncCounts={{
+                botModalPositions: capitalBotState.positions.length,
+                botModalEquity: capitalBotMetrics.totalEquityUsdt,
+                aiPositions: aiPositions.length,
+                quantReports: quantAnalystHistory.length,
+              }}
               onAuthChanged={refreshAuthStatus}
               onSyncNow={() => pushStateToCloudD1(true)}
               onPullNow={() => pullStateFromCloudD1({ forceApply: true, seedIfEmpty: false })}

@@ -625,6 +625,7 @@ export function createApiApp(): express.Express {
 
   // 0e. Cloudflare D1 SQL State Read (Authenticated Google user only)
   app.get('/api/sync/state', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
     const user = getUserSession(sid);
     if (!user) {
@@ -653,6 +654,7 @@ export function createApiApp(): express.Express {
 
   // 0f. Cloudflare D1 SQL State Save (Authenticated Google user + Origin CSRF check)
   app.put('/api/sync/state', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     if (!isAllowedRequestOrigin(req.headers.origin)) {
       res.status(403).json({ ok: false, error: 'Forbidden origin' });
       return;
