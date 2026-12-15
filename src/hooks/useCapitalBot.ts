@@ -226,7 +226,11 @@ export function useCapitalBot(params: {
           atrPct: number | null;
         }[] = [];
 
-        // Stage 1: Try full server Gemini Deep-Scan across Futures universe
+        let usedQuantServer = false;
+        let serverRegimeNote = '';
+        let serverRejections: string[] = [];
+
+        // Stage 1: Unified Quant Analyst Deep-Scan (EMA20/50 + RSI14 + ATR14 + Swing S/R + RSS Global News + R:R >= 1:2)
         if (isBackendProxyAvailable()) {
           try {
             const res = await fetch('/api/ai/deep-scan', {
@@ -248,33 +252,40 @@ export function useCapitalBot(params: {
               }),
             });
             const data = await res.json().catch(() => null);
-            if (res.ok && data?.ok && Array.isArray(data.selections) && data.selections.length > 0) {
-              for (const sel of data.selections) {
-                const matchedTicker = candidates.find((c) => c.symbol === sel.symbol);
-                const strat = sel.strategy as AIStrategyRecommendation | undefined;
-                if (
-                  matchedTicker &&
-                  strat &&
-                  (strat.action === 'LONG' || strat.action === 'SHORT') &&
-                  strat.entryPrice > 0 &&
-                  strat.stopLoss > 0 &&
-                  strat.takeProfit1 > 0
-                ) {
-                  chosenSetups.push({
-                    ticker: matchedTicker,
-                    strategy: { ...strat, category: 'linear' },
-                    atrPct: null,
-                  });
+            if (res.ok && data?.ok) {
+              usedQuantServer = true;
+              serverRegimeNote = String(data.marketRegimeNote || '');
+              serverRejections = Array.isArray(data.rejectedNotes)
+                ? data.rejectedNotes.map(String)
+                : [];
+              if (Array.isArray(data.selections) && data.selections.length > 0) {
+                for (const sel of data.selections) {
+                  const matchedTicker = candidates.find((c) => c.symbol === sel.symbol);
+                  const strat = sel.strategy as AIStrategyRecommendation | undefined;
+                  if (
+                    matchedTicker &&
+                    strat &&
+                    (strat.action === 'LONG' || strat.action === 'SHORT') &&
+                    strat.entryPrice > 0 &&
+                    strat.stopLoss > 0 &&
+                    strat.takeProfit1 > 0
+                  ) {
+                    chosenSetups.push({
+                      ticker: matchedTicker,
+                      strategy: { ...strat, category: 'linear' },
+                      atrPct: null,
+                    });
+                  }
                 }
               }
             }
           } catch {
-            // Fall through smoothly to direct multi-TF + ML/Quant research engine
+            // Fall through smoothly to offline multi-TF + ML/Quant research engine
           }
         }
 
-        // Stage 2: Direct Multi-Timeframe (1m-1D) + Orderbook Walls + Volume/OBV + TradingView ML/Quant engine
-        if (chosenSetups.length === 0) {
+        // Stage 2: Offline fallback ONLY if server Quant Analyst engine was unreachable
+        if (!usedQuantServer && chosenSetups.length === 0) {
           const studyPool = candidates.slice(0, 8);
           const evaluated: {
             ticker: TickerInfo;
@@ -379,17 +390,16 @@ export function useCapitalBot(params: {
         }
 
         if (chosenSetups.length === 0) {
+          const rejectHint =
+            serverRejections.length > 0 ? ` (${serverRejections.slice(0, 2).join(' · ')})` : '';
+          const waitLogMessage = serverRegimeNote
+            ? `${serverRegimeNote} Menahan modal tetap aman (Wait & See).${rejectHint}`
+            : `Otak Analis Kuantitatif meneliti ${candidates.length} kontrak Futures (EMA20/50, RSI, ATR, Swing S/R & RSS berita) — kondisi belum ideal, menahan modal tetap aman hingga sinyal R:R ≥ 1:2 muncul.`;
           setBotState((prev) => ({
             ...prev,
             lastScanAt: Date.now(),
             totalScans: prev.totalScans + 1,
-            logs: [
-              makeLog(
-                'INFO',
-                `Bot meneliti ${candidates.length} kontrak Futures (6 timeframe, orderbook & model ML) — kondisi masih konsolidasi/chop, menahan modal tetap aman hingga sinyal bersih muncul.`
-              ),
-              ...prev.logs,
-            ].slice(0, 60),
+            logs: [makeLog('INFO', waitLogMessage), ...prev.logs].slice(0, 60),
           }));
           return;
         }

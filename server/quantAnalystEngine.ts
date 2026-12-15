@@ -1,6 +1,15 @@
 import { computeIndicatorSnapshot } from '../src/utils/indicators.ts';
+import {
+  buildProjectionLine,
+  detectChartPatternsAndSignals,
+  normalizePatternLines,
+} from '../src/utils/patternDetector.ts';
+import { computeTradingViewAiSignals } from '../src/utils/tradingViewAiModels.ts';
 import type {
+  AINewsHeadline,
+  AIStrategyRecommendation,
   BybitCategory,
+  BybitInterval,
   Candle,
   QuantAnalystReport,
   QuantAnalystSource,
@@ -824,6 +833,225 @@ async function fetchFreeRssNewsAndSentiment(baseCoin: string): Promise<{
   };
 }
 
+interface GlobalMacroRssCacheEntry {
+  fetchedAt: number;
+  items: ParsedRssItem[];
+  macroNews: string[];
+  sentiment: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  sentimentScoreNum: number;
+  sentimentReason: string;
+  hasHighImpactEvent: boolean;
+  sources: QuantAnalystSource[];
+}
+
+const MACRO_RSS_TTL_MS = 3 * 60 * 1000;
+let cachedMacroRss: GlobalMacroRssCacheEntry | null = null;
+
+async function getCachedGlobalMacroRss(): Promise<GlobalMacroRssCacheEntry> {
+  if (cachedMacroRss && Date.now() - cachedMacroRss.fetchedAt < MACRO_RSS_TTL_MS) {
+    return cachedMacroRss;
+  }
+
+  const macroRssUrl =
+    'https://news.google.com/rss/search?q=crypto+OR+bitcoin+OR+%22Federal+Reserve%22+OR+CPI+OR+ETF+when:3d&hl=en-US&gl=US&ceid=US:en';
+  const coinTelegraphUrl = 'https://cointelegraph.com/rss';
+  const coinDeskUrl = 'https://www.coindesk.com/arc/outboundfeeds/rss/';
+
+  const [macroXml, ctXml, cdXml] = await Promise.all([
+    fetchTextWithTimeout(macroRssUrl, 4500),
+    fetchTextWithTimeout(coinTelegraphUrl, 4500),
+    fetchTextWithTimeout(coinDeskUrl, 4500),
+  ]);
+
+  const rawItems: ParsedRssItem[] = [
+    ...(macroXml ? parseRssXml(macroXml, 'Google News', 'MACRO', 72) : []),
+    ...(ctXml ? parseRssXml(ctXml, 'CoinTelegraph', 'MACRO', 72) : []),
+    ...(cdXml ? parseRssXml(cdXml, 'CoinDesk', 'MACRO', 72) : []),
+  ];
+
+  const seenTitles = new Set<string>();
+  const uniqueItems: ParsedRssItem[] = [];
+  for (const item of rawItems) {
+    const key = item.title.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 48);
+    if (!key || seenTitles.has(key)) continue;
+    seenTitles.add(key);
+    uniqueItems.push(item);
+  }
+  uniqueItems.sort((a, b) => b.publishedMs - a.publishedMs);
+
+  const topMacro = uniqueItems.slice(0, 6);
+  let totalScore = 0;
+  let bullishCount = 0;
+  let bearishCount = 0;
+  let highImpactHits = 0;
+
+  for (const it of topMacro) {
+    const res = scoreHeadlineLexicon(it.title);
+    totalScore += res.score;
+    if (res.score > 0) bullishCount += 1;
+    else if (res.score < 0) bearishCount += 1;
+    if (res.isHighImpactEvent) highImpactHits += 1;
+  }
+
+  const sentiment: 'BULLISH' | 'BEARISH' | 'NEUTRAL' =
+    totalScore >= 2.5 ? 'BULLISH' : totalScore <= -2.5 ? 'BEARISH' : 'NEUTRAL';
+
+  const sentimentReason =
+    topMacro.length > 0
+      ? `Sentimen berita makro RSS 72 jam terakhir (${topMacro.length} tajuk): ${bullishCount} positif vs ${bearishCount} negatif (skor ${totalScore >= 0 ? '+' : ''}${totalScore.toFixed(1)})${highImpactHits > 0 ? `, ${highImpactHits} berita makro berdampak tinggi.` : '.'}`
+      : 'Sentimen berita makro Netral; evaluasi diprioritaskan pada struktur teknikal live.';
+
+  const macroNews =
+    topMacro.length > 0
+      ? topMacro.slice(0, 4).map((it) => `${it.title} (${it.sourceName} · ${it.publishedLabel})`)
+      : ['Belum ada lonjakan tajuk makro baru — pantau arah BTC & likuiditas pasar.'];
+
+  const sources: QuantAnalystSource[] = topMacro.slice(0, 6).map((it) => ({
+    title: it.title,
+    url: it.url,
+    domain: it.sourceName || it.domain,
+    publishedAt: it.publishedLabel,
+  }));
+
+  cachedMacroRss = {
+    fetchedAt: Date.now(),
+    items: uniqueItems.slice(0, 28),
+    macroNews,
+    sentiment,
+    sentimentScoreNum: Number(totalScore.toFixed(1)),
+    sentimentReason,
+    hasHighImpactEvent: highImpactHits >= 2,
+    sources,
+  };
+  return cachedMacroRss;
+}
+
+function buildCoinNewsFromMacroCache(
+  baseCoin: string,
+  macro: GlobalMacroRssCacheEntry
+): {
+  macroNews: string[];
+  coinNews: string[];
+  sentiment: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  sentimentScoreNum: number;
+  sentimentReason: string;
+  hasHighImpactEvent: boolean;
+  sources: QuantAnalystSource[];
+} {
+  const coinName = COIN_NAME_MAP[baseCoin] || baseCoin;
+  const coinRegex = new RegExp(`\\b(${baseCoin}|${coinName.split(' ')[0]})\\b`, 'i');
+  const matchedCoin = macro.items.filter((it) => coinRegex.test(it.title)).slice(0, 3);
+  const pool = [...macro.items.slice(0, 4), ...matchedCoin];
+
+  let score = 0;
+  let bull = 0;
+  let bear = 0;
+  let hi = 0;
+  for (const it of pool) {
+    const r = scoreHeadlineLexicon(it.title);
+    score += r.score;
+    if (r.score > 0) bull += 1;
+    else if (r.score < 0) bear += 1;
+    if (r.isHighImpactEvent) hi += 1;
+  }
+
+  const sentiment: 'BULLISH' | 'BEARISH' | 'NEUTRAL' =
+    score >= 2.5 ? 'BULLISH' : score <= -2.5 ? 'BEARISH' : 'NEUTRAL';
+
+  const coinSources: QuantAnalystSource[] = [
+    ...matchedCoin.map((it) => ({
+      title: it.title,
+      url: it.url,
+      domain: it.sourceName || it.domain,
+      publishedAt: it.publishedLabel,
+    })),
+    ...macro.sources,
+  ].slice(0, 6);
+
+  return {
+    macroNews: macro.macroNews,
+    coinNews:
+      matchedCoin.length > 0
+        ? matchedCoin.map((it) => `${it.title} (${it.sourceName} · ${it.publishedLabel})`)
+        : [`Pergerakan ${baseCoin} selaras dengan arus pasar kripto global & struktur teknikal live.`],
+    sentiment,
+    sentimentScoreNum: Number(score.toFixed(1)),
+    sentimentReason:
+      pool.length > 0
+        ? `Riset RSS (${pool.length} tajuk): ${bull} positif vs ${bear} negatif (skor ${score >= 0 ? '+' : ''}${score.toFixed(1)}).`
+        : macro.sentimentReason,
+    hasHighImpactEvent: hi >= 2,
+    sources: coinSources,
+  };
+}
+
+async function fetchCompactCandlesForScan(
+  symbol: string,
+  category: BybitCategory
+): Promise<{
+  candles15m: Candle[];
+  candles1h: Candle[];
+  candles4h: Candle[];
+  source: string;
+}> {
+  const isFutures = category !== 'spot';
+  const binanceBase = isFutures ? 'https://fapi.binance.com' : 'https://data-api.binance.vision';
+  const klinePath = isFutures ? '/fapi/v1/klines' : '/api/v3/klines';
+
+  const [b15, b1h, b4h] = await Promise.all([
+    fetchJsonWithTimeout(
+      `${binanceBase}${klinePath}?symbol=${encodeURIComponent(symbol)}&interval=15m&limit=90`,
+      3800
+    ),
+    fetchJsonWithTimeout(
+      `${binanceBase}${klinePath}?symbol=${encodeURIComponent(symbol)}&interval=1h&limit=90`,
+      3800
+    ),
+    fetchJsonWithTimeout(
+      `${binanceBase}${klinePath}?symbol=${encodeURIComponent(symbol)}&interval=4h&limit=80`,
+      3800
+    ),
+  ]);
+
+  const c15 = parseBinanceKlines(b15);
+  const c1h = parseBinanceKlines(b1h);
+  const c4h = parseBinanceKlines(b4h);
+
+  if (c15.length >= 30 && (c1h.length >= 25 || c4h.length >= 25)) {
+    return {
+      candles15m: c15,
+      candles1h: c1h,
+      candles4h: c4h,
+      source: isFutures ? 'Binance Futures Public API' : 'Binance Public API',
+    };
+  }
+
+  // Fallback: Bybit Public API (single fast host to stay lean on subrequests)
+  const bybitCat = category === 'spot' ? 'spot' : 'linear';
+  const host = BYBIT_HOSTS[0];
+  const [y15, y1h, y4h] = await Promise.all([
+    fetchJsonWithTimeout(
+      `${host}/v5/market/kline?category=${bybitCat}&symbol=${encodeURIComponent(symbol)}&interval=15&limit=90`,
+      3800
+    ),
+    fetchJsonWithTimeout(
+      `${host}/v5/market/kline?category=${bybitCat}&symbol=${encodeURIComponent(symbol)}&interval=60&limit=90`,
+      3800
+    ),
+    fetchJsonWithTimeout(
+      `${host}/v5/market/kline?category=${bybitCat}&symbol=${encodeURIComponent(symbol)}&interval=240&limit=80`,
+      3800
+    ),
+  ]);
+
+  return {
+    candles15m: parseBybitKlines(y15),
+    candles1h: parseBybitKlines(y1h),
+    candles4h: parseBybitKlines(y4h),
+    source: 'Bybit Public API',
+  };
+}
+
 function roundAdaptive(price: number): number {
   if (!Number.isFinite(price) || price <= 0) return 0;
   if (price >= 1000) return Number(price.toFixed(2));
@@ -853,6 +1081,34 @@ export async function generateLocalQuantAnalystReport(params: {
     fetchMultiTimeframeMarketData(symbol, category, params.clientPrice || 0),
     fetchFreeRssNewsAndSentiment(baseCoin),
   ]);
+
+  return synthesizeQuantReportFromBundle({
+    symbol,
+    category,
+    userNotes,
+    hasChartImage,
+    market,
+    news,
+  });
+}
+
+function synthesizeQuantReportFromBundle(params: {
+  symbol: string;
+  category: BybitCategory;
+  userNotes: string;
+  hasChartImage: boolean;
+  market: MarketBundle;
+  news: {
+    macroNews: string[];
+    coinNews: string[];
+    sentiment: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+    sentimentScoreNum: number;
+    sentimentReason: string;
+    hasHighImpactEvent: boolean;
+    sources: QuantAnalystSource[];
+  };
+}): QuantAnalystReport {
+  const { symbol, category, userNotes, hasChartImage, market, news } = params;
 
   const currentPrice = market.quote.price;
   if (!currentPrice || currentPrice <= 0) {
@@ -1189,4 +1445,606 @@ export async function generateLocalQuantAnalystReport(params: {
     invalidationConditions,
     riskWarnings,
   };
+}
+
+// =========================================================================
+// 5. Unified Quant Analyst Brain for ALL TradeBOT Bots & Scanners
+//    Powers: Bot Modal, Auto Entry AI, Chart AI Strategy, & Market Screener
+// =========================================================================
+function mapSourcesToHeadlines(
+  sources: QuantAnalystSource[],
+  sentiment: 'BULLISH' | 'BEARISH' | 'NEUTRAL'
+): AINewsHeadline[] {
+  const mappedImpact: AINewsHeadline['impact'] =
+    sentiment === 'BULLISH' ? 'BULLISH' : sentiment === 'BEARISH' ? 'BEARISH' : 'NEUTRAL';
+  return sources.slice(0, 6).map((s) => ({
+    title: s.title || s.domain,
+    source: s.domain,
+    url: s.url,
+    publishedAt: s.publishedAt || 'Baru saja',
+    impact: mappedImpact,
+  }));
+}
+
+function buildStrategyFromQuantReport(params: {
+  report: QuantAnalystReport;
+  primaryCandles: Candle[];
+  interval: BybitInterval;
+  triggerReason: AIStrategyRecommendation['triggerReason'];
+  maxLeverage?: number;
+  orderbookSummary?: {
+    spreadPct?: number;
+    imbalancePct?: number;
+    liquidityBias?: string;
+    summaryText?: string;
+  };
+  forceDirectional?: boolean;
+}): AIStrategyRecommendation {
+  const {
+    report,
+    primaryCandles,
+    interval,
+    triggerReason,
+    maxLeverage = 25,
+    orderbookSummary,
+    forceDirectional = false,
+  } = params;
+
+  const cleanCandles = primaryCandles.filter((c) => c.close > 0);
+  const ind = cleanCandles.length >= 20 ? computeIndicatorSnapshot(cleanCandles) : null;
+  const pattern =
+    cleanCandles.length >= 25
+      ? detectChartPatternsAndSignals(cleanCandles)
+      : {
+          patternName: 'Struktur Kuantitatif Multi-TF',
+          patternBias: 'NEUTRAL' as const,
+          description: report.marketStructureSummary,
+          patternLines: [],
+        };
+  const tvAiSignals =
+    cleanCandles.length >= 30 ? computeTradingViewAiSignals(cleanCandles) : undefined;
+
+  const currentPrice = report.currentPrice;
+  const lvl1h = report.keyLevels.find((l) => l.timeframe === '1H') || report.keyLevels[0];
+  const lvl4h = report.keyLevels.find((l) => l.timeframe === '4H') || lvl1h;
+  const lvl15m = report.keyLevels.find((l) => l.timeframe === '15m') || lvl1h;
+
+  const atr1h = lvl1h?.atr14 || ind?.atr14 || currentPrice * 0.012;
+  const rsi1h = lvl1h?.rsi14 ?? ind?.rsi14 ?? 50;
+  const rsi4h = lvl4h?.rsi14 ?? rsi1h;
+
+  let action: 'LONG' | 'SHORT' | 'WAIT' = 'WAIT';
+  let entryPrice = currentPrice;
+  let entryZoneLow = report.entryZoneLow ?? currentPrice * 0.996;
+  let entryZoneHigh = report.entryZoneHigh ?? currentPrice * 1.004;
+  let stopLoss = report.stopLoss ?? currentPrice * 0.98;
+  let takeProfit1 = report.tp1 ?? currentPrice * 1.02;
+  let takeProfit2 = report.tp2 ?? currentPrice * 1.04;
+  let takeProfit3 = takeProfit2;
+
+  if (report.isExecutable && (report.bias === 'LONG' || report.bias === 'SHORT')) {
+    action = report.bias;
+    entryPrice = roundAdaptive((entryZoneLow + entryZoneHigh) / 2);
+    const riskDist = Math.abs(entryPrice - stopLoss);
+    takeProfit3 = roundAdaptive(
+      action === 'LONG' ? entryPrice + riskDist * 4.2 : Math.max(entryPrice * 0.25, entryPrice - riskDist * 4.2)
+    );
+  } else if (report.isExecutable && report.bias === 'GRID' && report.gridParams) {
+    // Convert AI Grid Bot range into precision boundary entry near Support/Resistance (never mid-range chop)
+    const { lowerPrice, upperPrice } = report.gridParams;
+    const range = Math.max(upperPrice - lowerPrice, atr1h * 2);
+    const posInRange = (currentPrice - lowerPrice) / range;
+
+    if (posInRange <= 0.48 && rsi1h <= 56) {
+      action = 'LONG';
+      entryZoneLow = roundAdaptive(lowerPrice);
+      entryZoneHigh = roundAdaptive(Math.min(currentPrice, lowerPrice + range * 0.25));
+      entryPrice = roundAdaptive((entryZoneLow + entryZoneHigh) / 2);
+      const riskDist = Math.max(atr1h * 1.15, entryPrice - (lowerPrice - atr1h * 0.85));
+      stopLoss = roundAdaptive(entryPrice - riskDist);
+      takeProfit1 = roundAdaptive(Math.max(entryPrice + riskDist * 1.6, lowerPrice + range * 0.65));
+      takeProfit2 = roundAdaptive(Math.max(entryPrice + riskDist * 2.3, upperPrice));
+      takeProfit3 = roundAdaptive(entryPrice + riskDist * 3.4);
+    } else if (report.category !== 'spot' && posInRange >= 0.52 && rsi1h >= 46) {
+      action = 'SHORT';
+      entryZoneLow = roundAdaptive(Math.max(currentPrice, upperPrice - range * 0.25));
+      entryZoneHigh = roundAdaptive(upperPrice);
+      entryPrice = roundAdaptive((entryZoneLow + entryZoneHigh) / 2);
+      const riskDist = Math.max(atr1h * 1.15, upperPrice + atr1h * 0.85 - entryPrice);
+      stopLoss = roundAdaptive(entryPrice + riskDist);
+      takeProfit1 = roundAdaptive(Math.min(entryPrice - riskDist * 1.6, upperPrice - range * 0.65));
+      takeProfit2 = roundAdaptive(Math.min(entryPrice - riskDist * 2.3, lowerPrice));
+      takeProfit3 = roundAdaptive(Math.max(entryPrice * 0.25, entryPrice - riskDist * 3.4));
+    }
+  } else if (forceDirectional && report.marketCondition !== 'EXTREME_VOLATILITY') {
+    // Only used when user explicitly clicks manual force-entry on chart; automated bots keep WAIT
+    const preferLong =
+      report.category === 'spot' ||
+      lvl4h?.trend === 'UPTREND' ||
+      (lvl4h?.trend !== 'DOWNTREND' && (report.sentiment === 'BULLISH' || rsi1h <= 52));
+    action = preferLong ? 'LONG' : 'SHORT';
+    const riskDist = Math.max(atr1h * 1.35, currentPrice * 0.01);
+    entryPrice = roundAdaptive(currentPrice);
+    entryZoneLow = roundAdaptive(currentPrice - atr1h * 0.25);
+    entryZoneHigh = roundAdaptive(currentPrice + atr1h * 0.25);
+    stopLoss = roundAdaptive(preferLong ? entryPrice - riskDist : entryPrice + riskDist);
+    takeProfit1 = roundAdaptive(preferLong ? entryPrice + riskDist * 1.8 : entryPrice - riskDist * 1.8);
+    takeProfit2 = roundAdaptive(preferLong ? entryPrice + riskDist * 2.6 : entryPrice - riskDist * 2.6);
+    takeProfit3 = roundAdaptive(preferLong ? entryPrice + riskDist * 3.8 : entryPrice - riskDist * 3.8);
+  }
+
+  // Final strict R:R verification
+  const riskDist = Math.abs(entryPrice - stopLoss);
+  const rewardDist = Math.abs(takeProfit2 - entryPrice);
+  const computedRr = riskDist > 0 ? Number((rewardDist / riskDist).toFixed(2)) : 0;
+  if (action !== 'WAIT' && computedRr < 1.95) {
+    action = 'WAIT';
+  }
+
+  // Quant Confluence & Confidence Scoring (EMA MTF + RSI + ATR + RSS News + Volume + ML + R:R)
+  let confluence = 56;
+  const trendAligned =
+    (action === 'LONG' && lvl4h?.trend === 'UPTREND' && lvl1h?.trend === 'UPTREND') ||
+    (action === 'SHORT' && lvl4h?.trend === 'DOWNTREND' && lvl1h?.trend === 'DOWNTREND');
+  const trendPartial =
+    (action === 'LONG' && (lvl4h?.trend === 'UPTREND' || lvl1h?.trend === 'UPTREND')) ||
+    (action === 'SHORT' && (lvl4h?.trend === 'DOWNTREND' || lvl1h?.trend === 'DOWNTREND'));
+
+  if (trendAligned) confluence += 16;
+  else if (trendPartial) confluence += 9;
+  else if (report.recommendedBot === 'AI_GRID_BOT' && action !== 'WAIT') confluence += 10;
+
+  if (action === 'LONG' && rsi1h >= 34 && rsi1h <= 62) confluence += 7;
+  else if (action === 'SHORT' && rsi1h >= 38 && rsi1h <= 66) confluence += 7;
+
+  if (
+    (action === 'LONG' && report.sentiment === 'BULLISH') ||
+    (action === 'SHORT' && report.sentiment === 'BEARISH')
+  ) {
+    confluence += 8;
+  } else if (
+    (action === 'LONG' && report.sentiment === 'BEARISH') ||
+    (action === 'SHORT' && report.sentiment === 'BULLISH')
+  ) {
+    confluence -= 8;
+  }
+
+  if (ind?.volumeVerdict === 'SURGE') confluence += 7;
+  else if (ind?.volumeVerdict === 'EXPANDING') confluence += 4;
+  else if (ind?.volumeVerdict === 'WEAK') confluence -= 6;
+
+  if (tvAiSignals) {
+    const mlDirMatch =
+      (action === 'LONG' && tvAiSignals.compositeScore > 12) ||
+      (action === 'SHORT' && tvAiSignals.compositeScore < -12);
+    if (mlDirMatch) confluence += 6;
+  }
+
+  if (computedRr >= 2.5) confluence += 5;
+  else if (computedRr >= 2.0) confluence += 3;
+
+  if (action === 'WAIT') {
+    confluence = Math.min(58, Math.max(38, confluence - 14));
+  } else {
+    confluence = Math.min(95, Math.max(64, Math.round(confluence)));
+  }
+
+  const confidence =
+    action === 'WAIT'
+      ? Math.min(55, confluence)
+      : Math.min(94, Math.max(63, Math.round(confluence * 0.96)));
+
+  const trend: 'BULLISH' | 'BEARISH' | 'SIDEWAYS' =
+    report.marketCondition === 'UPTREND'
+      ? 'BULLISH'
+      : report.marketCondition === 'DOWNTREND'
+        ? 'BEARISH'
+        : 'SIDEWAYS';
+
+  const projectionLine =
+    cleanCandles.length >= 10
+      ? buildProjectionLine({
+          candles: cleanCandles,
+          action,
+          entryPrice,
+          takeProfit1,
+          takeProfit2,
+        })
+      : null;
+
+  const finalPatternLines = normalizePatternLines([
+    ...pattern.patternLines,
+    ...(projectionLine ? [projectionLine] : []),
+  ]);
+
+  const rawLev =
+    report.category === 'spot' || action === 'WAIT'
+      ? 1
+      : Math.round((report.suggestedLeverageMin + report.suggestedLeverageMax) / 2);
+  const recommendedLeverage =
+    report.category === 'spot' ? 1 : Math.max(2, Math.min(maxLeverage, rawLev));
+
+  const setupTagMap: Record<QuantBotRecommendationType, string> = {
+    AI_GRID_BOT: 'Analis Kuantitatif · Grid Pantulan Range',
+    AI_DCA_MARTINGALE: 'Analis Kuantitatif · DCA Koreksi Tren',
+    NEWS_SNIPER_SCALP: 'Analis Kuantitatif · News Sniper Scalp',
+    TREND_BREAKOUT: 'Analis Kuantitatif · Trend Breakout',
+    WAIT_AND_SEE: 'Analis Kuantitatif · Wait & See (Proteksi Modal)',
+  };
+
+  const newsHeadlines = mapSourcesToHeadlines(report.sources, report.sentiment);
+  const volumeTrendSummary = ind
+    ? `Rasio Volume ${ind.volumeRatio ?? 1}x (${ind.volumeVerdict ?? 'NORMAL'}) · Vol Beli ${ind.buyVolumeSharePct ?? 50}% · OBV ${ind.obvTrend ?? 'NEUTRAL'}`
+    : `Volatilitas ATR 1H ${lvl1h?.atrPct ?? 1.2}% · Likuiditas pasar aktif.`;
+
+  const keyFactors: string[] = [
+    `Struktur MTF: 4H ${lvl4h?.trend || 'SIDEWAYS'} (RSI ${rsi4h.toFixed(1)}) · 1H ${lvl1h?.trend || 'SIDEWAYS'} (RSI ${rsi1h.toFixed(1)})${lvl15m ? ` · 15m ${lvl15m.trend}` : ''}`,
+    `Level Kunci 1H: Support $${roundAdaptive(lvl1h?.support || stopLoss)} · Resistance $${roundAdaptive(lvl1h?.resistance || takeProfit2)}`,
+    `Sentimen RSS 72j: ${report.sentiment} (${report.sentimentReason})`,
+    `Strategi Terpilih: ${report.recommendedBotLabel} · R:R 1:${computedRr.toFixed(2)}`,
+  ];
+
+  return {
+    symbol: report.symbol,
+    category: report.category,
+    interval,
+    generatedAt: Date.now(),
+    triggerReason,
+    trend,
+    marketStructure: report.marketStructureSummary,
+    action,
+    confidence,
+    confluenceScore: confluence,
+    setupName: setupTagMap[report.recommendedBot],
+    patternName: pattern.patternName,
+    patternBias: pattern.patternBias,
+    patternLines: finalPatternLines,
+    newsSentiment: report.sentiment,
+    newsSummary: `${report.sentimentReason} ${report.macroNews[0] || ''}`.trim(),
+    newsHeadlines,
+    volumeTrendSummary,
+    entryPrice,
+    entryZoneLow: roundAdaptive(entryZoneLow),
+    entryZoneHigh: roundAdaptive(entryZoneHigh),
+    stopLoss: roundAdaptive(stopLoss),
+    takeProfit1: roundAdaptive(takeProfit1),
+    takeProfit2: roundAdaptive(takeProfit2),
+    takeProfit3: roundAdaptive(takeProfit3),
+    riskRewardRatio: computedRr,
+    recommendedLeverage,
+    recommendedRiskPercent: action === 'WAIT' ? 0.5 : 1.5,
+    trailingStopRule:
+      'Geser Stop Loss ke harga Entry (Breakeven) setelah TP1 tercapai untuk mengamankan profit tanpa risiko.',
+    invalidationCondition:
+      report.invalidationConditions[0] ||
+      'Skenario batal jika candle 4H menembus batas Stop Loss.',
+    summary: report.botRationale,
+    keyFactors,
+    riskWarnings: report.riskWarnings,
+    tvAiSignals,
+    researchReport: {
+      thinkingSteps: [
+        `Memindai struktur EMA 20/50 & Swing S/R multi-timeframe (4H ${lvl4h?.trend || '-'}, 1H ${lvl1h?.trend || '-'}, 15m ${lvl15m?.trend || '-'}).`,
+        `Mengukur momentum RSI 14 (4H=${rsi4h.toFixed(1)}, 1H=${rsi1h.toFixed(1)}) dan volatilitas ATR 14 (${lvl1h?.atrPct ?? 1.2}%) untuk menentukan jarak SL & leverage aman.`,
+        `Membaca RSS berita makro global & koin 72 jam terakhir → Sentimen ${report.sentiment} (${report.sentimentScoreNum != null ? `${report.sentimentScoreNum >= 0 ? '+' : ''}${report.sentimentScoreNum}` : '0'}).`,
+        `Memilih rezim eksekusi terbaik: ${report.recommendedBotLabel} dengan validasi R:R 1:${computedRr.toFixed(2)}.`,
+      ],
+      allTimeframesVerdict: `4H ${lvl4h?.trend || 'SIDEWAYS'} · 1H ${lvl1h?.trend || 'SIDEWAYS'} · 15m ${lvl15m?.trend || 'SIDEWAYS'}`,
+      orderbookVerdict:
+        orderbookSummary?.summaryText ||
+        (orderbookSummary?.liquidityBias
+          ? `Orderbook ${orderbookSummary.liquidityBias} (Imbalance ${Number(orderbookSummary.imbalancePct || 0).toFixed(1)}%)`
+          : 'Kedalaman pasar terverifikasi dari likuiditas publik.'),
+      volumeVerdict: volumeTrendSummary,
+      entryAnchorLabel:
+        report.recommendedBot === 'AI_GRID_BOT'
+          ? 'Batas Support/Resistance Grid (ATR)'
+          : report.recommendedBot === 'AI_DCA_MARTINGALE'
+            ? 'Zona Koreksi EMA20 & Support 1H'
+            : report.recommendedBot === 'TREND_BREAKOUT'
+              ? 'Struktur Retest Tren 4H & 1H'
+              : 'Filter Proteksi Volatilitas & Berita',
+      entryPrecisionReason: report.botRationale,
+      readinessVerdict: action === 'WAIT' ? 'WAIT_CONFIRMATION' : 'READY',
+    },
+  };
+}
+
+export async function runQuantStrategyAnalysis(params: {
+  symbol: string;
+  category: BybitCategory;
+  interval: BybitInterval;
+  triggerReason?: AIStrategyRecommendation['triggerReason'];
+  currentPrice: number;
+  recentCandles: Candle[];
+  orderbookSummary?: {
+    spreadPct?: number;
+    imbalancePct?: number;
+    liquidityBias?: string;
+    summaryText?: string;
+  };
+  maxLeverage?: number;
+  forceNewEntry?: boolean;
+}): Promise<AIStrategyRecommendation> {
+  const report = await generateLocalQuantAnalystReport({
+    symbol: params.symbol,
+    category: params.category,
+    clientPrice: params.currentPrice,
+  });
+
+  return buildStrategyFromQuantReport({
+    report,
+    primaryCandles: params.recentCandles,
+    interval: params.interval,
+    triggerReason: params.triggerReason || 'MANUAL',
+    maxLeverage: params.maxLeverage ?? (params.category === 'spot' ? 1 : 25),
+    orderbookSummary: params.orderbookSummary,
+    forceDirectional: Boolean(params.forceNewEntry),
+  });
+}
+
+export interface QuantDeepScanCandidateInput {
+  symbol: string;
+  category?: BybitCategory;
+  lastPrice: number;
+  price24hPcnt?: number;
+  turnover24h?: number;
+  fundingRate?: number;
+  openInterestValue?: number;
+}
+
+export async function runQuantDeepScan(params: {
+  candidates: QuantDeepScanCandidateInput[];
+  interval: BybitInterval;
+  maxToAdd: number;
+  targetTp?: 'TP1' | 'TP2' | 'TP3';
+}): Promise<{
+  studiedCount: number;
+  qualifiedCount: number;
+  marketRegimeNote: string;
+  globalHeadlines: AINewsHeadline[];
+  selections: Array<{
+    symbol: string;
+    category: BybitCategory;
+    lastPrice: number;
+    preScore: number;
+    strategy: AIStrategyRecommendation;
+  }>;
+  rejectedNotes: string[];
+}> {
+  const maxToAdd = Math.max(1, Math.min(3, Number(params.maxToAdd) || 2));
+  const cleanCandidates = params.candidates
+    .filter((c) => c && typeof c.symbol === 'string' && Number(c.lastPrice) > 0)
+    .slice(0, 6);
+
+  // Fetch cached global Macro RSS ONCE for all candidates (fast & Worker subrequest safe)
+  const macroRss = await getCachedGlobalMacroRss();
+  const globalHeadlines = mapSourcesToHeadlines(macroRss.sources, macroRss.sentiment);
+
+  interface EvaluatedCandidate {
+    symbol: string;
+    category: BybitCategory;
+    lastPrice: number;
+    preScore: number;
+    strategy: AIStrategyRecommendation;
+    report: QuantAnalystReport;
+  }
+
+  const evaluated: EvaluatedCandidate[] = [];
+  const rejectedNotes: string[] = [];
+
+  for (let i = 0; i < cleanCandidates.length; i += 3) {
+    const batch = cleanCandidates.slice(i, i + 3);
+    const results = await Promise.allSettled(
+      batch.map(async (c) => {
+        const { symbol, baseCoin } = normalizeSymbolInput(c.symbol);
+        const category: BybitCategory = c.category === 'spot' ? 'spot' : 'linear';
+        const candleBundle = await fetchCompactCandlesForScan(symbol, category);
+        if (candleBundle.candles15m.length < 25 && candleBundle.candles1h.length < 25) {
+          return null;
+        }
+
+        const primaryCandles =
+          candleBundle.candles15m.length >= 25 ? candleBundle.candles15m : candleBundle.candles1h;
+        const livePrice =
+          primaryCandles[primaryCandles.length - 1]?.close || Number(c.lastPrice);
+
+        const marketBundle: MarketBundle = {
+          quote: {
+            ok: true,
+            symbol,
+            baseCoin,
+            price: livePrice,
+            change24hPct:
+              typeof c.price24hPcnt === 'number' && Number.isFinite(c.price24hPcnt)
+                ? c.price24hPcnt
+                : null,
+            volume24hUsd:
+              typeof c.turnover24h === 'number' && Number.isFinite(c.turnover24h)
+                ? c.turnover24h
+                : null,
+            high24h: null,
+            low24h: null,
+            source: candleBundle.source,
+          },
+          candles15m: candleBundle.candles15m,
+          candles1h: candleBundle.candles1h,
+          candles4h: candleBundle.candles4h,
+          candles1d: [],
+        };
+
+        const coinNews = buildCoinNewsFromMacroCache(baseCoin, macroRss);
+        const report = synthesizeQuantReportFromBundle({
+          symbol,
+          category,
+          userNotes: '',
+          hasChartImage: false,
+          market: marketBundle,
+          news: coinNews,
+        });
+
+        const strategy = buildStrategyFromQuantReport({
+          report,
+          primaryCandles,
+          interval: params.interval,
+          triggerReason: 'AUTO_CANDLE_CLOSE',
+          maxLeverage: category === 'spot' ? 1 : 25,
+          forceDirectional: false,
+        });
+
+        if (strategy.action !== 'LONG' && strategy.action !== 'SHORT') {
+          rejectedNotes.push(
+            `${symbol}: ${report.recommendedBotLabel} (${report.marketCondition.replace('_', ' ')} · R:R ${report.riskRewardLabel}).`
+          );
+          return null;
+        }
+
+        const conf = strategy.confluenceScore ?? strategy.confidence;
+        if (conf < 64 || strategy.riskRewardRatio < 1.95) {
+          rejectedNotes.push(
+            `${symbol}: konfluensi Analis ${conf}% / R:R 1:${strategy.riskRewardRatio.toFixed(2)} belum memenuhi standar ketat.`
+          );
+          return null;
+        }
+
+        const mlBonus = Math.abs(strategy.tvAiSignals?.compositeScore ?? 0) * 0.2;
+        const preScore = Math.round(conf + strategy.riskRewardRatio * 4 + mlBonus);
+
+        return {
+          symbol,
+          category,
+          lastPrice: livePrice,
+          preScore,
+          strategy,
+          report,
+        };
+      })
+    );
+
+    for (const r of results) {
+      if (r.status === 'fulfilled' && r.value) {
+        evaluated.push(r.value);
+      }
+    }
+  }
+
+  evaluated.sort((a, b) => b.preScore - a.preScore);
+
+  const selections = evaluated.slice(0, maxToAdd).map((item) => ({
+    symbol: item.symbol,
+    category: item.category,
+    lastPrice: item.lastPrice,
+    preScore: item.preScore,
+    strategy: item.strategy,
+  }));
+
+  const sentimentId =
+    macroRss.sentiment === 'BULLISH'
+      ? 'Bullish'
+      : macroRss.sentiment === 'BEARISH'
+        ? 'Bearish'
+        : 'Netral';
+
+  const marketRegimeNote = `Otak Analis Kuantitatif (EMA20/50 · RSI14 · ATR14 · Swing S/R · RSS Makro ${sentimentId}${macroRss.hasHighImpactEvent ? ' · Event Besar Aktif' : ''}) memindai ${cleanCandidates.length} koin likuid dan meloloskan ${selections.length} setup berkonfluensi tinggi (R:R ≥ 1:2).`;
+
+  return {
+    studiedCount: cleanCandidates.length,
+    qualifiedCount: evaluated.length,
+    marketRegimeNote,
+    globalHeadlines,
+    selections,
+    rejectedNotes: rejectedNotes.slice(0, 6),
+  };
+}
+
+export async function runQuantMarketScreener(candidates: any[]): Promise<{
+  marketRegimeNote: string;
+  picks: Array<{
+    symbol: string;
+    category: BybitCategory;
+    direction: 'LONG' | 'SHORT' | 'PANTAU';
+    catalyst: string;
+    reason: string;
+    lastPrice: number;
+    price24hPcnt: number;
+  }>;
+}> {
+  const macroRss = await getCachedGlobalMacroRss();
+  const sentimentId =
+    macroRss.sentiment === 'BULLISH'
+      ? 'Bullish'
+      : macroRss.sentiment === 'BEARISH'
+        ? 'Bearish'
+        : 'Netral';
+
+  const scored = candidates
+    .filter((c) => c && typeof c.symbol === 'string' && Number(c.lastPrice) > 0)
+    .slice(0, 24)
+    .map((c) => {
+      const chg = Number(c.price24hPcnt) || 0;
+      const turn = Number(c.turnover24h) || 0;
+      const fr = Number(c.fundingRate) || 0;
+      const distH = Number(c.distFromHighPct) || 5;
+      const distL = Number(c.distFromLowPct) || 5;
+      const cat: BybitCategory =
+        c.category === 'spot' || c.category === 'inverse' || c.category === 'option'
+          ? c.category
+          : 'linear';
+
+      let score = Math.log10(Math.max(100_000, turn)) * 6;
+      let direction: 'LONG' | 'SHORT' | 'PANTAU' = 'PANTAU';
+      let catalyst = 'Struktur Likuiditas Sehat';
+      let reason = '';
+
+      if (distH <= 1.8 && chg >= 2 && chg <= 16) {
+        direction = 'LONG';
+        score += 22 + (macroRss.sentiment === 'BULLISH' ? 8 : 0);
+        catalyst = 'Breakout High 24j';
+        reason = `Harga mendekati High 24j (${distH.toFixed(1)}%) dengan kenaikan sehat +${chg.toFixed(1)}% dan likuiditas besar; selaras momentum tren.`;
+      } else if (fr <= -0.025 && cat !== 'spot') {
+        direction = 'LONG';
+        score += 20;
+        catalyst = 'Potensi Short Squeeze';
+        reason = `Funding rate negatif dalam (${fr.toFixed(3)}%) membuka peluang pantulan short-squeeze dengan risiko terukur.`;
+      } else if (distL <= 1.8 && chg <= -2.5 && chg >= -16) {
+        direction = cat === 'spot' ? 'PANTAU' : 'SHORT';
+        score += 18 + (macroRss.sentiment === 'BEARISH' ? 8 : 0);
+        catalyst = 'Tekanan Low 24j';
+        reason = `Harga menekan area Low 24j (${chg.toFixed(1)}%); pantau konfirmasi breakdown atau pantulan support ketat.`;
+      } else if (fr >= 0.045 && cat !== 'spot' && chg >= 6) {
+        direction = 'SHORT';
+        score += 17;
+        catalyst = 'Funding Panas / Overbought';
+        reason = `Funding rate tinggi (${fr.toFixed(3)}%) setelah reli +${chg.toFixed(1)}%; rawan koreksi ambil untung jangka pendek.`;
+      } else {
+        score += Math.min(12, Math.abs(chg));
+        catalyst = String(c.signalTag || 'Konsolidasi Aktif');
+        reason = `Pergerakan ${chg >= 0 ? '+' : ''}${chg.toFixed(1)}% dengan volume 24j aktif; layak dipantau di menu Analis untuk konfirmasi EMA & RSI.`;
+      }
+
+      if (Math.abs(chg) > 25) {
+        direction = 'PANTAU';
+        score -= 10;
+        catalyst = 'Volatilitas Ekstrem';
+        reason = `Pergerakan 24j ekstrem (${chg.toFixed(1)}%); terapkan Wait & See sesuai disiplin manajemen risiko Analis.`;
+      }
+
+      return {
+        score,
+        symbol: String(c.symbol),
+        category: cat,
+        direction,
+        catalyst,
+        reason,
+        lastPrice: Number(c.lastPrice) || 0,
+        price24hPcnt: chg,
+      };
+    });
+
+  scored.sort((a, b) => b.score - a.score);
+
+  const picks = scored.slice(0, 5).map(({ score: _s, ...rest }) => rest);
+  const marketRegimeNote = `Screener Analis Kuantitatif · Sentimen Makro RSS 72j: ${sentimentId}. ${macroRss.sentimentReason}`;
+
+  return { marketRegimeNote, picks };
 }

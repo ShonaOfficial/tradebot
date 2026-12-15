@@ -36,6 +36,9 @@ import {
 import {
   fetchLivePublicQuote,
   generateLocalQuantAnalystReport,
+  runQuantDeepScan,
+  runQuantMarketScreener,
+  runQuantStrategyAnalysis,
 } from './quantAnalystEngine.ts';
 import { getBybitDefaultFeeRates } from '../src/utils/bybitFees.ts';
 import { computeIndicatorSnapshot } from '../src/utils/indicators.ts';
@@ -1302,16 +1305,9 @@ export function createApiApp(): express.Express {
     }
   });
 
-  // 6. Gemini AI Automated Market Trend, Chart Pattern & Global News Strategy Analysis
+  // 6. Unified Quantitative Analyst Strategy Analysis (Zero API Key, Multi-TF EMA/RSI/ATR + RSS News)
   app.post('/api/ai/analyze', async (req, res) => {
     try {
-      if (!process.env.GEMINI_API_KEY) {
-        return res.status(500).json({
-          ok: false,
-          error: 'GEMINI_API_KEY belum dikonfigurasi di server Secrets.',
-        });
-      }
-
       const {
         symbol,
         category,
@@ -1334,6 +1330,56 @@ export function createApiApp(): express.Express {
           ok: false,
           error: 'Data market WebSocket belum cukup untuk analisis AI.',
         });
+      }
+
+      const useLegacyGemini =
+        req.body?.engine === 'legacy_gemini' && Boolean(process.env.GEMINI_API_KEY);
+
+      if (!useLegacyGemini) {
+        const cleanSym = sanitizeSymbol(symbol);
+        const cleanCat = sanitizeCategory(category);
+        const cleanIv = sanitizeInterval(interval);
+        const allowedIv =
+          cleanIv === '1' ||
+          cleanIv === '5' ||
+          cleanIv === '15' ||
+          cleanIv === '60' ||
+          cleanIv === '240' ||
+          cleanIv === 'D'
+            ? cleanIv
+            : '15';
+        const cleanCandles: Candle[] = recentCandles
+          .slice(-120)
+          .map((c: any) => ({
+            time: Math.floor(Number(c.time)),
+            open: Number(c.open),
+            high: Number(c.high),
+            low: Number(c.low),
+            close: Number(c.close),
+            volume: Number(c.volume) || 0,
+            turnover: Number(c.turnover) || 0,
+          }))
+          .filter((c: Candle) => c.time > 0 && c.close > 0);
+
+        const strategy = await runQuantStrategyAnalysis({
+          symbol: cleanSym,
+          category: cleanCat,
+          interval: allowedIv,
+          triggerReason:
+            triggerReason === 'AUTO_CANDLE_CLOSE' ||
+            triggerReason === 'AUTO_VOLATILITY' ||
+            triggerReason === 'SYMBOL_SWITCH'
+              ? triggerReason
+              : 'MANUAL',
+          currentPrice: Number(currentPrice) || 0,
+          recentCandles: cleanCandles,
+          orderbookSummary:
+            orderbookSummary && typeof orderbookSummary === 'object' ? orderbookSummary : undefined,
+          maxLeverage: Number.isFinite(Number(maxLeverage)) ? Number(maxLeverage) : 25,
+          forceNewEntry: wantDirectionalEntry,
+        });
+
+        return res.json({ ok: true, strategy });
       }
 
       const parsedCandles: Candle[] = recentCandles
@@ -1798,18 +1844,11 @@ INSTRUKSI PENELITIAN & PENENTUAN ENTRY PRESISI:
     }
   });
 
-  // 6b. Gemini AI Deep Multi-Coin Research & High-Profit Selective Entry Engine
-  // Studies live charts (OHLCV + patterns), MTF alignment (15m/1h/4h), Volume Trend (SMA20 + OBV + Orderflow),
-  // AND global media news + Bybit official announcements BEFORE deciding which coins deserve entry.
+  // 6b. Unified Quantitative Analyst Deep Multi-Coin Scanner (Zero API Key)
+  // Powers BOTH Bot Modal (1x Klik) AND Bot Auto Entry AI with identical Quant Analyst logic:
+  // Multi-TF EMA20/50 + RSI14 + ATR14 + Swing S/R + Live Global/Coin RSS News + Strict R:R >= 1:2.
   app.post('/api/ai/deep-scan', async (req, res) => {
     try {
-      if (!process.env.GEMINI_API_KEY) {
-        return res.status(500).json({
-          ok: false,
-          error: 'GEMINI_API_KEY belum dikonfigurasi di server Secrets.',
-        });
-      }
-
       const {
         candidates = [],
         interval: rawInterval = '15',
@@ -1823,6 +1862,50 @@ INSTRUKSI PENELITIAN & PENENTUAN ENTRY PRESISI:
 
       const interval = sanitizeInterval(rawInterval);
       const maxToAdd = Math.max(1, Math.min(3, Number(rawMax) || 2));
+
+      const useLegacyGemini =
+        req.body?.engine === 'legacy_gemini' && Boolean(process.env.GEMINI_API_KEY);
+
+      if (!useLegacyGemini) {
+        const allowedIv =
+          interval === '1' ||
+          interval === '5' ||
+          interval === '15' ||
+          interval === '60' ||
+          interval === '240' ||
+          interval === 'D'
+            ? interval
+            : '15';
+        const safeTp =
+          targetTp === 'TP1' || targetTp === 'TP2' || targetTp === 'TP3' ? targetTp : 'TP2';
+
+        const sanitizedCandidates = candidates
+          .filter((c: any) => c && typeof c.symbol === 'string' && Number(c.lastPrice) > 0)
+          .slice(0, 12)
+          .map((c: any) => ({
+            symbol: sanitizeSymbol(c.symbol),
+            category: sanitizeCategory(c.category),
+            lastPrice: Number(c.lastPrice),
+            price24hPcnt: Number.isFinite(Number(c.price24hPcnt)) ? Number(c.price24hPcnt) : undefined,
+            turnover24h: Number.isFinite(Number(c.turnover24h)) ? Number(c.turnover24h) : undefined,
+            fundingRate: Number.isFinite(Number(c.fundingRate)) ? Number(c.fundingRate) : undefined,
+            openInterestValue: Number.isFinite(Number(c.openInterestValue))
+              ? Number(c.openInterestValue)
+              : undefined,
+          }));
+
+        const scanResult = await runQuantDeepScan({
+          candidates: sanitizedCandidates,
+          interval: allowedIv,
+          maxToAdd,
+          targetTp: safeTp,
+        });
+
+        return res.json({
+          ok: true,
+          ...scanResult,
+        });
+      }
 
       // Filter candidates cleanly for liquidity and non-flat/non-exhausted moves
       const cleanCandidates = candidates
@@ -2557,21 +2640,26 @@ ATURAN KETAT SELEKSI:
     }
   });
 
-  // 7. Gemini AI Multi-Coin Market Screener Scanner (enriched with global macro news)
+  // 7. Unified Quantitative Analyst Market Screener (Zero API Key, enriched with RSS Macro Sentiment)
   app.post('/api/ai/screener', async (req, res) => {
     try {
-      if (!process.env.GEMINI_API_KEY) {
-        return res.status(500).json({
-          ok: false,
-          error: 'GEMINI_API_KEY belum dikonfigurasi di server Secrets.',
-        });
-      }
-
       const { candidates } = req.body ?? {};
       if (!Array.isArray(candidates) || candidates.length === 0) {
         return res.status(400).json({
           ok: false,
           error: 'Daftar kandidat pasar Bybit kosong.',
+        });
+      }
+
+      const useLegacyGemini =
+        req.body?.engine === 'legacy_gemini' && Boolean(process.env.GEMINI_API_KEY);
+
+      if (!useLegacyGemini) {
+        const screenerRes = await runQuantMarketScreener(candidates);
+        return res.json({
+          ok: true,
+          marketRegimeNote: screenerRes.marketRegimeNote,
+          picks: screenerRes.picks,
         });
       }
 

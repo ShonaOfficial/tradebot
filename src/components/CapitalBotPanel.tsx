@@ -126,12 +126,14 @@ export function CapitalBotPanel({
                   <span aria-hidden="true">·</span>
                   <span>{futuresCount > 0 ? `${futuresCount} kontrak Futures dipantau` : 'Memuat pasar Futures'}</span>
                   <span aria-hidden="true">·</span>
+                  <span>Otak Analis Kuantitatif (EMA/RSI/ATR &amp; RSS Berita)</span>
+                  <span aria-hidden="true">·</span>
                   <span>Leverage bebas 3x–25x &amp; auto-compound</span>
                 </div>
               </div>
             </div>
             <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] leading-relaxed pt-1">
-              Masukkan modal (misalnya <strong className="text-[var(--text-primary)]">$50</strong>) lalu klik 1x. Bot akan meneliti seluruh pasar Futures (6 timeframe, dinding orderbook, volume, dan model ML), bebas memilih koin terbaik, menentukan arah LONG/SHORT serta leverage yang aman, lalu mengunci breakeven dan memutar profit kembali ke saldo secara mandiri.
+              Masukkan modal (misalnya <strong className="text-[var(--text-primary)]">$50</strong>) lalu klik 1x. Bot menggunakan <strong className="text-[var(--text-primary)]">otak Analis Kuantitatif yang sama</strong> (EMA 20/50, RSI 14, ATR 14, Swing S/R, sentimen RSS berita makro &amp; disiplin R:R ≥ 1:2) untuk memilih koin Futures terbaik, menentukan arah LONG/SHORT serta leverage aman, dan memutar profit ke saldo secara otomatis.
             </p>
           </div>
 
