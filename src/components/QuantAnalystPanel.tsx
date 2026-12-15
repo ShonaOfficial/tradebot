@@ -46,6 +46,7 @@ interface QuantAnalystPanelProps {
   onApplyToBotModal: (
     report: QuantAnalystReport
   ) => Promise<{ ok: boolean; mode: 'EXECUTED' | 'PAUSED_WAIT' | 'PLAN_ONLY'; message: string }>;
+  onReportGenerated?: (report: QuantAnalystReport) => void;
   onOpenBotModal: () => void;
   onInspectChart: (symbol: string, category: BybitCategory) => void;
 }
@@ -326,6 +327,7 @@ export function QuantAnalystPanel({
   initialSymbolOverride,
   onClearSymbolOverride,
   onApplyToBotModal,
+  onReportGenerated,
   onOpenBotModal,
   onInspectChart,
 }: QuantAnalystPanelProps) {
@@ -559,6 +561,7 @@ export function QuantAnalystPanel({
 
       const nextReport = data.report as QuantAnalystReport;
       setCurrentReport(nextReport);
+      onReportGenerated?.(nextReport);
       if (nextReport.currentPrice > 0) {
         setLiveQuote({
           symbol: nextReport.symbol,
@@ -576,7 +579,7 @@ export function QuantAnalystPanel({
     } finally {
       setLoading(false);
     }
-  }, [selectedSymbol, selectedCategory, userNotes, selectedLivePrice, attachedChart]);
+  }, [selectedSymbol, selectedCategory, userNotes, selectedLivePrice, attachedChart, onReportGenerated]);
 
   const handleApplyToBot = useCallback(async () => {
     if (!currentReport || applyingBot) return;

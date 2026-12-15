@@ -47,6 +47,7 @@ export function buildLocalStrategyFallback(params: {
   interval: BybitInterval;
   triggerReason: AIStrategyRecommendation['triggerReason'];
   currentPrice: number;
+  price24hPcnt?: number | null;
   indicators: IndicatorSnapshot;
   orderbookSummary: PartialOrderbookSummary;
   takerFlowSummary: { buyPct: number; sellPct: number };
@@ -62,6 +63,7 @@ export function buildLocalStrategyFallback(params: {
     interval,
     triggerReason,
     currentPrice,
+    price24hPcnt = null,
     indicators,
     orderbookSummary,
     takerFlowSummary,
@@ -187,9 +189,17 @@ export function buildLocalStrategyFallback(params: {
     score -= 0.85;
   }
 
-  // Determine Trend & Disciplined Action (NEVER guess blindly when conflicted, choppy, or dry volume)
+  // Determine Trend & Disciplined Action — STRICTLY aligned with Quant Analyst Wait & See rules
   let action: 'LONG' | 'SHORT' | 'WAIT' = 'WAIT';
   let trend: 'BULLISH' | 'BEARISH' | 'SIDEWAYS' = 'SIDEWAYS';
+
+  const absChange24h =
+    typeof price24hPcnt === 'number' && Number.isFinite(price24hPcnt) ? Math.abs(price24hPcnt) : 0;
+  const atrPctVal = indicators.atrPct ?? (currentPrice > 0 ? (atr / currentPrice) * 100 : 0);
+  const extremeVolatilityBlock = absChange24h >= 15 || atrPctVal >= 2.5;
+  const rsiVal = indicators.rsi14 ?? 50;
+  const overboughtBlock = rsiVal >= 70;
+  const oversoldBlock = rsiVal <= 30;
 
   const weakVolumeBlock = !forceDirectional && volVerdict === 'WEAK' && Math.abs(obImb) < 15;
   const conflictBlock = !forceDirectional && htfVsLtfConflict && Math.abs(score) < 5.2;
@@ -199,18 +209,22 @@ export function buildLocalStrategyFallback(params: {
     tvAi.lorentzian.bias === 'NEUTRAL' &&
     Math.abs(score) < 4.5;
 
-  if (score >= 2.6 && !weakVolumeBlock && !conflictBlock && !chopBlock) {
+  if (extremeVolatilityBlock) {
+    // Hard Wait & See — NEVER allow forceDirectional or bot auto-entry on extreme volatility pumps/dumps
+    action = 'WAIT';
+    trend = score >= 1.2 ? 'BULLISH' : score <= -1.2 ? 'BEARISH' : 'SIDEWAYS';
+  } else if (score >= 2.8 && !overboughtBlock && !weakVolumeBlock && !conflictBlock && !chopBlock) {
     action = 'LONG';
     trend = 'BULLISH';
-  } else if (score <= -2.6 && !weakVolumeBlock && !conflictBlock && !chopBlock) {
+  } else if (score <= -2.8 && !oversoldBlock && !weakVolumeBlock && !conflictBlock && !chopBlock) {
     if (category === 'spot') {
-      action = forceDirectional ? 'LONG' : 'WAIT';
+      action = 'WAIT';
       trend = 'BEARISH';
     } else {
       action = 'SHORT';
       trend = 'BEARISH';
     }
-  } else if (forceDirectional) {
+  } else if (forceDirectional && !overboughtBlock && !oversoldBlock) {
     if (category === 'spot' || score >= 0) {
       action = 'LONG';
       trend = score >= 0 ? 'BULLISH' : 'BEARISH';
@@ -627,15 +641,25 @@ export function buildLocalStrategyFallback(params: {
 
 export function isHighConvictionSetup(
   rec: AIStrategyRecommendation,
-  indicators: IndicatorSnapshot
+  indicators: IndicatorSnapshot,
+  price24hPcnt?: number | null
 ): boolean {
   if (rec.action !== 'LONG' && rec.action !== 'SHORT') return false;
   if (rec.researchReport?.readinessVerdict === 'WAIT_CONFIRMATION') return false;
-  if ((rec.confluenceScore ?? rec.confidence) < 64) return false;
-  if (rec.confidence < 62) return false;
-  if (rec.riskRewardRatio < 1.8) return false;
+  if (typeof price24hPcnt === 'number' && Number.isFinite(price24hPcnt) && Math.abs(price24hPcnt) >= 15) {
+    return false;
+  }
+  if (indicators.atrPct !== null && (indicators.atrPct < 0.35 || indicators.atrPct >= 2.5)) {
+    return false;
+  }
+  if (indicators.rsi14 !== null) {
+    if (rec.action === 'LONG' && indicators.rsi14 >= 70) return false;
+    if (rec.action === 'SHORT' && indicators.rsi14 <= 30) return false;
+  }
+  if ((rec.confluenceScore ?? rec.confidence) < 70) return false;
+  if (rec.confidence < 66) return false;
+  if (rec.riskRewardRatio < 2.0) return false;
   if (indicators.volumeVerdict === 'WEAK') return false;
-  if (indicators.atrPct !== null && indicators.atrPct < 0.35) return false;
   return true;
 }
 
@@ -681,10 +705,11 @@ export function selectCandidateCoinsForAiScan(
     if (activeKeys.has(key) || seen.has(t.symbol)) continue;
     const isCurrent = t.symbol === currentSymbol && t.category === currentCategory;
 
-    // Filter out dead/illiquid coins or already-exhausted parabolic blow-offs
+    // Filter out dead/illiquid coins AND extreme-volatility pumps/dumps (>= 15% 24h) strictly — even for currentSymbol
     const absChg = Math.abs(t.price24hPcnt);
-    if (!isCurrent && t.turnover24h < 2_500_000) continue;
-    if (!isCurrent && (absChg < 0.7 || absChg > 35)) continue;
+    if (absChg >= 15) continue;
+    if (!isCurrent && t.turnover24h < 4_000_000) continue;
+    if (!isCurrent && absChg < 0.9) continue;
 
     seen.add(t.symbol);
     const liqScore = Math.log10(Math.max(1000, t.turnover24h));

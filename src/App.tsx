@@ -43,6 +43,7 @@ import type {
   Candle,
   PaperPosition,
   PriceAlert,
+  QuantAnalystReport,
   TickerInfo,
 } from './types/trading';
 import {
@@ -274,6 +275,64 @@ export default function App() {
       return true;
     }
   });
+  const [quantWaitGuard, setQuantWaitGuard] = useState<
+    Record<string, { reason: string; updatedAt: number }>
+  >(() => {
+    const now = Date.now();
+    const fresh: Record<string, { reason: string; updatedAt: number }> = {};
+    try {
+      const raw = localStorage.getItem('tradebot_quant_wait_guard_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, { reason: string; updatedAt: number }>;
+        for (const [k, v] of Object.entries(parsed || {})) {
+          if (v && typeof v.updatedAt === 'number' && now - v.updatedAt < 60 * 60 * 1000) {
+            fresh[k.toUpperCase()] = v;
+          }
+        }
+      }
+      // Also inherit recent Wait & See reports from Analis history so existing reports stay aligned
+      const histRaw = localStorage.getItem('tradebot_quant_analyst_history_v1');
+      if (histRaw) {
+        const hist = JSON.parse(histRaw) as QuantAnalystReport[];
+        if (Array.isArray(hist)) {
+          const seenSyms = new Set<string>();
+          for (const rep of hist) {
+            if (!rep?.symbol || typeof rep.createdAt !== 'number') continue;
+            const sym = rep.symbol.toUpperCase();
+            if (seenSyms.has(sym)) continue;
+            seenSyms.add(sym);
+            if (now - rep.createdAt >= 60 * 60 * 1000) continue;
+            const isWait =
+              !rep.isExecutable ||
+              rep.recommendedBot === 'WAIT_AND_SEE' ||
+              rep.bias === 'WAIT' ||
+              rep.marketCondition === 'EXTREME_VOLATILITY';
+            if (isWait && !fresh[sym]) {
+              fresh[sym] = {
+                reason: rep.botRationale || 'Analis Kuantitatif merekomendasikan Wait & See.',
+                updatedAt: rep.createdAt,
+              };
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return fresh;
+  });
+  const quantWaitGuardRef = useRef(quantWaitGuard);
+  quantWaitGuardRef.current = quantWaitGuard;
+  const autoAiEntryRef = useRef(autoAiEntry);
+  autoAiEntryRef.current = autoAiEntry;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('tradebot_quant_wait_guard_v1', JSON.stringify(quantWaitGuard));
+    } catch {
+      // ignore storage errors
+    }
+  }, [quantWaitGuard]);
 
   useEffect(() => {
     try {
@@ -763,6 +822,27 @@ export default function App() {
       if (rec.entryPrice <= 0 || rec.stopLoss <= 0 || rec.takeProfit1 <= 0) return null;
 
       const recCat = rec.category || category;
+      const upperSym = rec.symbol.toUpperCase();
+
+      // Hard Wait & See Synchronization Guard: NEVER open a Bot AI position on a coin flagged WAIT & SEE by Analis
+      const waitGuardEntry = quantWaitGuardRef.current[upperSym];
+      if (waitGuardEntry && Date.now() - waitGuardEntry.updatedAt < 60 * 60 * 1000) {
+        return null;
+      }
+
+      // Hard Extreme-Volatility Guard (>= 15% 24h move) — strictly aligned with Quant Analyst Wait & See
+      const matchedLiveTicker =
+        (activeTicker && activeTicker.symbol === upperSym ? activeTicker : null) ||
+        tickers.find((t) => t.symbol === upperSym && t.category === recCat) ||
+        tickers.find((t) => t.symbol === upperSym);
+      if (
+        matchedLiveTicker &&
+        Number.isFinite(matchedLiveTicker.price24hPcnt) &&
+        Math.abs(matchedLiveTicker.price24hPcnt) >= 15
+      ) {
+        return null;
+      }
+
       const existingActive = aiPositionsRef.current.find(
         (p) =>
           p.symbol === rec.symbol &&
@@ -953,7 +1033,17 @@ export default function App() {
       });
       return initialStatus;
     },
-    [category, currentPrice, feeSchedule.category, feeSchedule.makerFeeRate, feeSchedule.takerFeeRate, instrument?.maxLeverage, symbol]
+    [
+      activeTicker,
+      category,
+      currentPrice,
+      feeSchedule.category,
+      feeSchedule.makerFeeRate,
+      feeSchedule.takerFeeRate,
+      instrument?.maxLeverage,
+      symbol,
+      tickers,
+    ]
   );
 
   const runAiAnalysis = useCallback(
@@ -990,9 +1080,20 @@ export default function App() {
 
       const analysisCandles = candles.slice(-100);
 
-      const commitStrategy = (nextStrategy: AIStrategyRecommendation) => {
+      const commitStrategy = (nextStrategy: AIStrategyRecommendation, fromLocalFallback = false) => {
         setStrategy(nextStrategy);
-        if (nextStrategy.action === 'LONG' || nextStrategy.action === 'SHORT') {
+        // Never silently open Bot positions just because user opened a chart ("Lihat Grafik") or hit offline fallback
+        const canAutoLock =
+          triggerReason === 'MANUAL' ||
+          (autoAiEntryRef.current &&
+            !fromLocalFallback &&
+            triggerReason !== 'SYMBOL_SWITCH');
+        if (
+          canAutoLock &&
+          (nextStrategy.action === 'LONG' || nextStrategy.action === 'SHORT') &&
+          (!fromLocalFallback ||
+            isHighConvictionSetup(nextStrategy, indicators, activeTicker?.price24hPcnt))
+        ) {
           lockAiPositionFromStrategy(nextStrategy, shouldForceReplace);
         }
         lastAnalyzedPriceRef.current = currentPrice;
@@ -1007,6 +1108,7 @@ export default function App() {
           interval,
           triggerReason,
           currentPrice,
+          price24hPcnt: activeTicker?.price24hPcnt ?? null,
           indicators,
           orderbookSummary: obAnalysis,
           takerFlowSummary: takerFlow,
@@ -1015,7 +1117,7 @@ export default function App() {
           candles: analysisCandles,
           forceDirectional: shouldForceReplace,
         });
-        commitStrategy(localStrategy);
+        commitStrategy(localStrategy, true);
       };
 
       try {
@@ -1056,7 +1158,7 @@ export default function App() {
           return;
         }
 
-        commitStrategy(data.strategy);
+        commitStrategy(data.strategy, false);
       } catch {
         applyLocalFallback();
       } finally {
@@ -1184,12 +1286,61 @@ export default function App() {
     resetBotWallet: resetCapitalBotWallet,
     applyQuantAnalystReport,
     clearActiveStrategyPlan,
+    cancelPendingForWaitSymbol,
   } = useCapitalBot({
     tickers,
     livePricesMap,
     soundEnabled,
+    blockedWaitSymbols: quantWaitGuard,
     onNotify: setRecentAlertBanner,
   });
+
+  // Synchronize Quant Analyst verdict -> Auto-block Wait & See symbols across Posisi AI & Bot Modal
+  const handleQuantReportGenerated = useCallback(
+    (report: QuantAnalystReport) => {
+      const upperSym = report.symbol.toUpperCase();
+      const isWait =
+        !report.isExecutable ||
+        report.recommendedBot === 'WAIT_AND_SEE' ||
+        report.bias === 'WAIT' ||
+        report.marketCondition === 'EXTREME_VOLATILITY';
+
+      if (isWait) {
+        const reason = report.botRationale || 'Analis Kuantitatif merekomendasikan Wait & See.';
+        setQuantWaitGuard((prev) => ({
+          ...prev,
+          [upperSym]: { reason, updatedAt: Date.now() },
+        }));
+
+        // Cancel unfilled PENDING limit orders on this Wait & See symbol so Bots stay 100% aligned
+        let canceledAiPending = false;
+        setAiPositions((prev) => {
+          const hasPending = prev.some(
+            (p) => p.symbol.toUpperCase() === upperSym && p.status === 'PENDING'
+          );
+          if (!hasPending) return prev;
+          canceledAiPending = true;
+          return prev.filter(
+            (p) => !(p.symbol.toUpperCase() === upperSym && p.status === 'PENDING')
+          );
+        });
+        cancelPendingForWaitSymbol(upperSym, reason);
+        if (canceledAiPending) {
+          setRecentAlertBanner(
+            `Order limit menunggu untuk ${upperSym} dibatalkan otomatis karena Analis merekomendasikan Wait & See.`
+          );
+        }
+      } else {
+        setQuantWaitGuard((prev) => {
+          if (!prev[upperSym]) return prev;
+          const next = { ...prev };
+          delete next[upperSym];
+          return next;
+        });
+      }
+    },
+    [cancelPendingForWaitSymbol]
+  );
 
   const futuresTickersCount = useMemo(
     () => tickers.filter((t) => t.category === 'linear' && t.lastPrice > 0).length,
@@ -2147,6 +2298,14 @@ export default function App() {
             .map((p) => `${p.category}:${p.symbol}`)
         );
 
+        // Strictly skip every coin currently flagged WAIT & SEE by Analis Kuantitatif
+        for (const [waitSym, entry] of Object.entries(quantWaitGuardRef.current || {})) {
+          if (entry && nowTs - entry.updatedAt < 60 * 60 * 1000) {
+            activeKeys.add(`linear:${waitSym}`);
+            activeKeys.add(`spot:${waitSym}`);
+          }
+        }
+
         // Skip pairs dismissed manually in the last 3 minutes when running automatically
         if (isAuto) {
           for (const [pairKey, dismissedAt] of Object.entries(recentlyDismissedPairsRef.current)) {
@@ -2267,6 +2426,7 @@ export default function App() {
                   interval,
                   triggerReason: isAuto ? 'AUTO_CANDLE_CLOSE' : 'MANUAL',
                   currentPrice: livePx,
+                  price24hPcnt: t.price24hPcnt,
                   indicators: ind,
                   orderbookSummary: obAnalysis,
                   takerFlowSummary: {
@@ -2280,9 +2440,9 @@ export default function App() {
                   entryStyle: 'LIMIT_PULLBACK',
                 });
 
-                if (!isHighConvictionSetup(rec, ind)) {
+                if (!isHighConvictionSetup(rec, ind, t.price24hPcnt)) {
                   rejectedNotes.push(
-                    `${t.symbol}: belum memenuhi filter ketat (konfluensi ${rec.confluenceScore ?? rec.confidence}%, vol ${ind.volumeVerdict ?? 'NORMAL'}, R:R 1:${rec.riskRewardRatio}).`
+                    `${t.symbol}: Wait & See — belum memenuhi filter ketat Analis (konfluensi ${rec.confluenceScore ?? rec.confidence}%, vol ${ind.volumeVerdict ?? 'NORMAL'}, R:R 1:${rec.riskRewardRatio}).`
                   );
                   return null;
                 }
@@ -2691,6 +2851,7 @@ export default function App() {
             initialSymbolOverride={quantAnalystSymbolOverride}
             onClearSymbolOverride={() => setQuantAnalystSymbolOverride(null)}
             onApplyToBotModal={applyQuantAnalystReport}
+            onReportGenerated={handleQuantReportGenerated}
             onOpenBotModal={() => {
               setActiveDesktopNav('bot-modal');
               setMobileTab('bot_modal');

@@ -1361,6 +1361,7 @@ export function createApiApp(): express.Express {
           }))
           .filter((c: Candle) => c.time > 0 && c.close > 0);
 
+        const rawChg = Number(ticker24h?.price24hPcnt);
         const strategy = await runQuantStrategyAnalysis({
           symbol: cleanSym,
           category: cleanCat,
@@ -1372,6 +1373,7 @@ export function createApiApp(): express.Express {
               ? triggerReason
               : 'MANUAL',
           currentPrice: Number(currentPrice) || 0,
+          change24hPct: Number.isFinite(rawChg) ? rawChg : null,
           recentCandles: cleanCandles,
           orderbookSummary:
             orderbookSummary && typeof orderbookSummary === 'object' ? orderbookSummary : undefined,

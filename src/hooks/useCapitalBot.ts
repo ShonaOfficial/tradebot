@@ -25,6 +25,7 @@ import { computeIndicatorSnapshot, formatPrice } from '../utils/indicators';
 import { analyzeOrderbookDepth } from '../utils/orderbookAnalysis';
 import {
   buildLocalStrategyFallback,
+  isHighConvictionSetup,
   selectCandidateCoinsForAiScan,
 } from '../utils/quantFallback';
 import { playAlertChime } from '../utils/soundAlert';
@@ -126,9 +127,10 @@ export function useCapitalBot(params: {
   tickers: TickerInfo[];
   livePricesMap: Record<string, number>;
   soundEnabled: boolean;
+  blockedWaitSymbols?: Record<string, { reason: string; updatedAt: number }>;
   onNotify?: (message: string) => void;
 }) {
-  const { tickers, livePricesMap, soundEnabled, onNotify } = params;
+  const { tickers, livePricesMap, soundEnabled, blockedWaitSymbols, onNotify } = params;
 
   const [botState, setBotState] = useState<CapitalBotState>(() => createInitialState());
   const [scanning, setScanning] = useState<boolean>(false);
@@ -141,6 +143,9 @@ export function useCapitalBot(params: {
 
   const livePricesRef = useRef<Record<string, number>>(livePricesMap);
   livePricesRef.current = livePricesMap;
+
+  const blockedWaitRef = useRef(blockedWaitSymbols || {});
+  blockedWaitRef.current = blockedWaitSymbols || {};
 
   const scanningRef = useRef<boolean>(false);
   const liqConfirmRef = useRef<Record<string, { count: number; firstTs: number }>>({});
@@ -201,7 +206,15 @@ export function useCapitalBot(params: {
       setScanning(true);
 
       try {
+        const nowGuard = Date.now();
         const activeKeys = new Set(activePositions.map((p) => `${p.category}:${p.symbol}`));
+        // Strictly exclude any coin recently flagged WAIT & SEE by Analis Kuantitatif (60-minute protection)
+        for (const [waitSym, entry] of Object.entries(blockedWaitRef.current || {})) {
+          if (entry && nowGuard - entry.updatedAt < 60 * 60 * 1000) {
+            activeKeys.add(`linear:${waitSym}`);
+            activeKeys.add(`spot:${waitSym}`);
+          }
+        }
         const candidates = selectCandidateCoinsForAiScan(
           futuresTickers,
           activeKeys,
@@ -330,6 +343,7 @@ export function useCapitalBot(params: {
                   interval: BOT_INTERVAL,
                   triggerReason: 'AUTO_CANDLE_CLOSE',
                   currentPrice: livePx,
+                  price24hPcnt: t.price24hPcnt,
                   indicators: snap,
                   orderbookSummary: obAnalysis,
                   takerFlowSummary: { buyPct: 50, sellPct: 50 },
@@ -337,10 +351,10 @@ export function useCapitalBot(params: {
                   maxLeverage: 25,
                   candles: kRes.candles,
                   forceDirectional: false,
-                  entryStyle: 'AUTO',
+                  entryStyle: 'LIMIT_PULLBACK',
                 });
 
-                if (strat.action !== 'LONG' && strat.action !== 'SHORT') return null;
+                if (!isHighConvictionSetup(strat, snap, t.price24hPcnt)) return null;
 
                 const conf = strat.confluenceScore ?? strat.confidence;
                 const mlBonus = Math.abs(strat.tvAiSignals?.compositeScore ?? 0) * 0.25;
@@ -377,7 +391,7 @@ export function useCapitalBot(params: {
               (e.strategy.takeProfit2 || e.strategy.takeProfit1) - e.strategy.entryPrice
             );
             const rr = riskDist > 0 ? rewardDist / riskDist : 0;
-            return conf >= 62 && rr >= 1.95;
+            return conf >= 70 && rr >= 2.0;
           });
 
           for (const item of qualified.slice(0, slotsLeft)) {
@@ -1274,6 +1288,32 @@ export function useCapitalBot(params: {
     [soundEnabled]
   );
 
+  // Cancel any unfilled PENDING limit order on a symbol flagged WAIT & SEE by Analis Kuantitatif
+  const cancelPendingForWaitSymbol = useCallback((targetSym: string, reason: string) => {
+    const cleanSym = targetSym.toUpperCase();
+    setBotState((cur) => {
+      const pendingMatches = cur.positions.filter(
+        (p) => p.symbol.toUpperCase() === cleanSym && p.status === 'PENDING'
+      );
+      if (pendingMatches.length === 0) return cur;
+      const refund = pendingMatches.reduce((sum, p) => sum + p.marginUsdt, 0);
+      return {
+        ...cur,
+        cashBalanceUsdt: Number((cur.cashBalanceUsdt + refund).toFixed(4)),
+        positions: cur.positions.filter(
+          (p) => !(p.symbol.toUpperCase() === cleanSym && p.status === 'PENDING')
+        ),
+        logs: [
+          makeLog(
+            'PROTECT',
+            `Order limit ${cleanSym} dibatalkan otomatis agar selaras dengan Analis (Wait & See). Margin $${refund.toFixed(2)} dikembalikan. ${reason}`
+          ),
+          ...cur.logs,
+        ].slice(0, 60),
+      };
+    });
+  }, []);
+
   return {
     botState,
     metrics,
@@ -1285,5 +1325,6 @@ export function useCapitalBot(params: {
     resetBotWallet,
     applyQuantAnalystReport,
     clearActiveStrategyPlan,
+    cancelPendingForWaitSymbol,
   };
 }

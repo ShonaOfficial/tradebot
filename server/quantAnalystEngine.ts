@@ -1026,28 +1026,40 @@ async function fetchCompactCandlesForScan(
     };
   }
 
-  // Fallback: Bybit Public API (single fast host to stay lean on subrequests)
+  // Fallback: Bybit Public API across all mirrors so Bybit-only tokens never drop on edge regions
   const bybitCat = category === 'spot' ? 'spot' : 'linear';
-  const host = BYBIT_HOSTS[0];
-  const [y15, y1h, y4h] = await Promise.all([
-    fetchJsonWithTimeout(
-      `${host}/v5/market/kline?category=${bybitCat}&symbol=${encodeURIComponent(symbol)}&interval=15&limit=90`,
-      3800
-    ),
-    fetchJsonWithTimeout(
-      `${host}/v5/market/kline?category=${bybitCat}&symbol=${encodeURIComponent(symbol)}&interval=60&limit=90`,
-      3800
-    ),
-    fetchJsonWithTimeout(
-      `${host}/v5/market/kline?category=${bybitCat}&symbol=${encodeURIComponent(symbol)}&interval=240&limit=80`,
-      3800
-    ),
-  ]);
+  for (const host of BYBIT_HOSTS) {
+    const [y15, y1h, y4h] = await Promise.all([
+      fetchJsonWithTimeout(
+        `${host}/v5/market/kline?category=${bybitCat}&symbol=${encodeURIComponent(symbol)}&interval=15&limit=90`,
+        3800
+      ),
+      fetchJsonWithTimeout(
+        `${host}/v5/market/kline?category=${bybitCat}&symbol=${encodeURIComponent(symbol)}&interval=60&limit=90`,
+        3800
+      ),
+      fetchJsonWithTimeout(
+        `${host}/v5/market/kline?category=${bybitCat}&symbol=${encodeURIComponent(symbol)}&interval=240&limit=80`,
+        3800
+      ),
+    ]);
+    const c15b = parseBybitKlines(y15);
+    const c1hb = parseBybitKlines(y1h);
+    const c4hb = parseBybitKlines(y4h);
+    if (c15b.length >= 25 || c1hb.length >= 25) {
+      return {
+        candles15m: c15b,
+        candles1h: c1hb,
+        candles4h: c4hb,
+        source: 'Bybit Public API',
+      };
+    }
+  }
 
   return {
-    candles15m: parseBybitKlines(y15),
-    candles1h: parseBybitKlines(y1h),
-    candles4h: parseBybitKlines(y4h),
+    candles15m: [],
+    candles1h: [],
+    candles4h: [],
     source: 'Bybit Public API',
   };
 }
@@ -1069,6 +1081,8 @@ export async function generateLocalQuantAnalystReport(params: {
   category: BybitCategory;
   userNotes?: string;
   clientPrice?: number;
+  clientChange24hPct?: number | null;
+  clientCandles?: Candle[];
   hasChartImage?: boolean;
 }): Promise<QuantAnalystReport> {
   const { symbol, baseCoin } = normalizeSymbolInput(params.symbol);
@@ -1081,6 +1095,23 @@ export async function generateLocalQuantAnalystReport(params: {
     fetchMultiTimeframeMarketData(symbol, category, params.clientPrice || 0),
     fetchFreeRssNewsAndSentiment(baseCoin),
   ]);
+
+  // Preserve client 24h% change & chart candles if upstream quote/kline omitted them (prevents extreme-volatility blind spots)
+  if (
+    market.quote.change24hPct == null &&
+    typeof params.clientChange24hPct === 'number' &&
+    Number.isFinite(params.clientChange24hPct)
+  ) {
+    market.quote.change24hPct = params.clientChange24hPct;
+  }
+  if (
+    market.candles15m.length < 20 &&
+    Array.isArray(params.clientCandles) &&
+    params.clientCandles.length >= 20
+  ) {
+    market.candles15m = params.clientCandles;
+    if (market.candles1h.length < 20) market.candles1h = params.clientCandles;
+  }
 
   return synthesizeQuantReportFromBundle({
     symbol,
@@ -1158,10 +1189,10 @@ function synthesizeQuantReportFromBundle(params: {
   const userFocusDca = /\b(dca|martingale|cicil|koreksi|pullback)\b/i.test(notesLower);
   const userFocusScalp = /\b(scalp|15m|news|berita|cpi|fomc)\b/i.test(notesLower);
 
-  // Determine Market Condition
+  // Determine Market Condition (strict unified Extreme Volatility threshold across Analis & all Bots)
   let marketCondition: QuantMarketCondition = 'SIDEWAYS_RANGING';
   const isExtremeVol =
-    atr4hPct >= 4.5 || atr1hPct >= 2.8 || absChange24h >= 18;
+    atr4hPct >= 4.0 || atr1hPct >= 2.5 || absChange24h >= 15;
 
   if (isExtremeVol) {
     marketCondition = 'EXTREME_VOLATILITY';
@@ -1288,11 +1319,11 @@ function synthesizeQuantReportFromBundle(params: {
       botRationale = `Terdeteksi katalis berita/event berdampak tinggi pada RSS 72 jam terakhir dengan momentum aktif. Gunakan eksekusi cepat News Sniper / Manual Scalp dengan Stop Loss ketat berbasis 1.15×ATR14.`;
     }
   } else if (marketCondition === 'UPTREND' || isStrongBreakoutUp) {
-    if (rsi4h >= 76 && rsi1h >= 74) {
+    if (rsi4h >= 73 || rsi1h >= 70 || rsi15m >= 74) {
       recommendedBot = 'WAIT_AND_SEE';
       recommendedBotLabel = 'Matikan Bot / Wait & See';
       bias = 'WAIT';
-      botRationale = `Uptrend kuat namun RSI sudah sangat jenuh beli (4H: ${rsi4h.toFixed(1)}, 1H: ${rsi1h.toFixed(1)}). Hindari FOMO di puncak; tunggu retest EMA20/Support agar R:R minimal 1:2 terjaga.`;
+      botRationale = `Uptrend sudah jenuh beli (RSI 4H: ${rsi4h.toFixed(1)}, 1H: ${rsi1h.toFixed(1)}, 15m: ${rsi15m.toFixed(1)}). Hindari FOMO beli di pucuk; tunggu koreksi sehat ke EMA20/Support agar R:R minimal 1:2 terjaga.`;
     } else {
       recommendedBot = 'TREND_BREAKOUT';
       recommendedBotLabel = 'Manual Futures/Spot atau Hybrid Webhook Bot (Trend Following)';
@@ -1313,11 +1344,11 @@ function synthesizeQuantReportFromBundle(params: {
       recommendedBotLabel = 'Matikan Bot / Wait & See';
       bias = 'WAIT';
       botRationale = `Struktur 4H & 1H berada di Downtrend (EMA20 < EMA50). Untuk akun Spot (tanpa SHORT), paling aman menunggu sinyal pembalikan di atas EMA20 atau Support kuat ${roundAdaptive(sup4h)}.`;
-    } else if (rsi4h <= 24 && rsi1h <= 26) {
+    } else if (rsi4h <= 27 || rsi1h <= 30 || rsi15m <= 26) {
       recommendedBot = 'WAIT_AND_SEE';
       recommendedBotLabel = 'Matikan Bot / Wait & See';
       bias = 'WAIT';
-      botRationale = `Downtrend sudah sangat jenuh jual (RSI 4H ${rsi4h.toFixed(1)}, 1H ${rsi1h.toFixed(1)}). Risiko short-squeeze tinggi; tunggu pantulan ke Resistance/EMA20 sebelum entry SHORT.`;
+      botRationale = `Downtrend sudah jenuh jual (RSI 4H ${rsi4h.toFixed(1)}, 1H ${rsi1h.toFixed(1)}, 15m ${rsi15m.toFixed(1)}). Risiko pantulan short-squeeze tinggi; tunggu retest ke Resistance/EMA20 sebelum entry SHORT.`;
     } else {
       recommendedBot = 'TREND_BREAKOUT';
       recommendedBotLabel = 'Manual Futures atau Hybrid Webhook Bot (Trend Following SHORT)';
@@ -1522,42 +1553,59 @@ function buildStrategyFromQuantReport(params: {
   let takeProfit2 = report.tp2 ?? currentPrice * 1.04;
   let takeProfit3 = takeProfit2;
 
-  if (report.isExecutable && (report.bias === 'LONG' || report.bias === 'SHORT')) {
+  const isBlockedWaitAndSee =
+    !report.isExecutable ||
+    report.recommendedBot === 'WAIT_AND_SEE' ||
+    report.bias === 'WAIT' ||
+    report.marketCondition === 'EXTREME_VOLATILITY';
+
+  if (!isBlockedWaitAndSee && (report.bias === 'LONG' || report.bias === 'SHORT')) {
     action = report.bias;
-    entryPrice = roundAdaptive((entryZoneLow + entryZoneHigh) / 2);
+    // Pullback-disciplined entry (never chase the peak of a green/red candle)
+    const span = Math.max(0, entryZoneHigh - entryZoneLow);
+    entryPrice = roundAdaptive(
+      action === 'LONG' ? entryZoneLow + span * 0.3 : entryZoneHigh - span * 0.3
+    );
     const riskDist = Math.abs(entryPrice - stopLoss);
     takeProfit3 = roundAdaptive(
-      action === 'LONG' ? entryPrice + riskDist * 4.2 : Math.max(entryPrice * 0.25, entryPrice - riskDist * 4.2)
+      action === 'LONG'
+        ? entryPrice + riskDist * 4.2
+        : Math.max(entryPrice * 0.25, entryPrice - riskDist * 4.2)
     );
-  } else if (report.isExecutable && report.bias === 'GRID' && report.gridParams) {
+  } else if (!isBlockedWaitAndSee && report.bias === 'GRID' && report.gridParams) {
     // Convert AI Grid Bot range into precision boundary entry near Support/Resistance (never mid-range chop)
     const { lowerPrice, upperPrice } = report.gridParams;
     const range = Math.max(upperPrice - lowerPrice, atr1h * 2);
     const posInRange = (currentPrice - lowerPrice) / range;
 
-    if (posInRange <= 0.48 && rsi1h <= 56) {
+    if (posInRange <= 0.42 && rsi1h <= 52 && lvl4h?.trend !== 'DOWNTREND') {
       action = 'LONG';
       entryZoneLow = roundAdaptive(lowerPrice);
-      entryZoneHigh = roundAdaptive(Math.min(currentPrice, lowerPrice + range * 0.25));
-      entryPrice = roundAdaptive((entryZoneLow + entryZoneHigh) / 2);
+      entryZoneHigh = roundAdaptive(Math.min(currentPrice, lowerPrice + range * 0.22));
+      entryPrice = roundAdaptive(entryZoneLow + (entryZoneHigh - entryZoneLow) * 0.35);
       const riskDist = Math.max(atr1h * 1.15, entryPrice - (lowerPrice - atr1h * 0.85));
       stopLoss = roundAdaptive(entryPrice - riskDist);
-      takeProfit1 = roundAdaptive(Math.max(entryPrice + riskDist * 1.6, lowerPrice + range * 0.65));
-      takeProfit2 = roundAdaptive(Math.max(entryPrice + riskDist * 2.3, upperPrice));
+      takeProfit1 = roundAdaptive(Math.max(entryPrice + riskDist * 1.65, lowerPrice + range * 0.65));
+      takeProfit2 = roundAdaptive(Math.max(entryPrice + riskDist * 2.35, upperPrice));
       takeProfit3 = roundAdaptive(entryPrice + riskDist * 3.4);
-    } else if (report.category !== 'spot' && posInRange >= 0.52 && rsi1h >= 46) {
+    } else if (
+      report.category !== 'spot' &&
+      posInRange >= 0.58 &&
+      rsi1h >= 48 &&
+      lvl4h?.trend !== 'UPTREND'
+    ) {
       action = 'SHORT';
-      entryZoneLow = roundAdaptive(Math.max(currentPrice, upperPrice - range * 0.25));
+      entryZoneLow = roundAdaptive(Math.max(currentPrice, upperPrice - range * 0.22));
       entryZoneHigh = roundAdaptive(upperPrice);
-      entryPrice = roundAdaptive((entryZoneLow + entryZoneHigh) / 2);
+      entryPrice = roundAdaptive(entryZoneHigh - (entryZoneHigh - entryZoneLow) * 0.35);
       const riskDist = Math.max(atr1h * 1.15, upperPrice + atr1h * 0.85 - entryPrice);
       stopLoss = roundAdaptive(entryPrice + riskDist);
-      takeProfit1 = roundAdaptive(Math.min(entryPrice - riskDist * 1.6, upperPrice - range * 0.65));
-      takeProfit2 = roundAdaptive(Math.min(entryPrice - riskDist * 2.3, lowerPrice));
+      takeProfit1 = roundAdaptive(Math.min(entryPrice - riskDist * 1.65, upperPrice - range * 0.65));
+      takeProfit2 = roundAdaptive(Math.min(entryPrice - riskDist * 2.35, lowerPrice));
       takeProfit3 = roundAdaptive(Math.max(entryPrice * 0.25, entryPrice - riskDist * 3.4));
     }
-  } else if (forceDirectional && report.marketCondition !== 'EXTREME_VOLATILITY') {
-    // Only used when user explicitly clicks manual force-entry on chart; automated bots keep WAIT
+  } else if (forceDirectional && !isBlockedWaitAndSee) {
+    // Only allowed when Quant Analyst did NOT flag WAIT_AND_SEE / EXTREME_VOLATILITY
     const preferLong =
       report.category === 'spot' ||
       lvl4h?.trend === 'UPTREND' ||
@@ -1573,11 +1621,11 @@ function buildStrategyFromQuantReport(params: {
     takeProfit3 = roundAdaptive(preferLong ? entryPrice + riskDist * 3.8 : entryPrice - riskDist * 3.8);
   }
 
-  // Final strict R:R verification
+  // Final strict R:R verification (strictly >= 1:2)
   const riskDist = Math.abs(entryPrice - stopLoss);
   const rewardDist = Math.abs(takeProfit2 - entryPrice);
   const computedRr = riskDist > 0 ? Number((rewardDist / riskDist).toFixed(2)) : 0;
-  if (action !== 'WAIT' && computedRr < 1.95) {
+  if (action !== 'WAIT' && computedRr < 2.0) {
     action = 'WAIT';
   }
 
@@ -1756,6 +1804,7 @@ export async function runQuantStrategyAnalysis(params: {
   interval: BybitInterval;
   triggerReason?: AIStrategyRecommendation['triggerReason'];
   currentPrice: number;
+  change24hPct?: number | null;
   recentCandles: Candle[];
   orderbookSummary?: {
     spreadPct?: number;
@@ -1770,6 +1819,8 @@ export async function runQuantStrategyAnalysis(params: {
     symbol: params.symbol,
     category: params.category,
     clientPrice: params.currentPrice,
+    clientChange24hPct: params.change24hPct,
+    clientCandles: params.recentCandles,
   });
 
   return buildStrategyFromQuantReport({
@@ -1839,6 +1890,19 @@ export async function runQuantDeepScan(params: {
       batch.map(async (c) => {
         const { symbol, baseCoin } = normalizeSymbolInput(c.symbol);
         const category: BybitCategory = c.category === 'spot' ? 'spot' : 'linear';
+
+        // Hard upfront Wait & See gate: never enter extreme-volatility parabolic pumps/dumps (>= 15% 24h)
+        const preAbsChg =
+          typeof c.price24hPcnt === 'number' && Number.isFinite(c.price24hPcnt)
+            ? Math.abs(c.price24hPcnt)
+            : 0;
+        if (preAbsChg >= 15) {
+          rejectedNotes.push(
+            `${symbol}: Wait & See (Volatilitas Ekstrem ${c.price24hPcnt! >= 0 ? '+' : ''}${c.price24hPcnt!.toFixed(1)}% 24j).`
+          );
+          return null;
+        }
+
         const candleBundle = await fetchCompactCandlesForScan(symbol, category);
         if (candleBundle.candles15m.length < 25 && candleBundle.candles1h.length < 25) {
           return null;
@@ -1892,17 +1956,69 @@ export async function runQuantDeepScan(params: {
           forceDirectional: false,
         });
 
-        if (strategy.action !== 'LONG' && strategy.action !== 'SHORT') {
+        if (
+          !report.isExecutable ||
+          report.recommendedBot === 'WAIT_AND_SEE' ||
+          report.marketCondition === 'EXTREME_VOLATILITY' ||
+          (strategy.action !== 'LONG' && strategy.action !== 'SHORT')
+        ) {
           rejectedNotes.push(
             `${symbol}: ${report.recommendedBotLabel} (${report.marketCondition.replace('_', ' ')} · R:R ${report.riskRewardLabel}).`
           );
           return null;
         }
 
+        // Strict Anti-Minus Multi-TF, EMA Stretch, Volume, News & ML Alignment Gates
+        const lvl15 = report.keyLevels.find((l) => l.timeframe === '15m');
+        const lvl1h = report.keyLevels.find((l) => l.timeframe === '1H');
+        const lvl4h = report.keyLevels.find((l) => l.timeframe === '4H');
+        const snap15 = primaryCandles.length >= 20 ? computeIndicatorSnapshot(primaryCandles) : null;
+
+        if (strategy.action === 'LONG') {
+          if (lvl15?.trend === 'DOWNTREND' || lvl1h?.trend === 'DOWNTREND' || lvl4h?.trend === 'DOWNTREND') {
+            rejectedNotes.push(`${symbol}: Wait & See (tren 15m/1H/4H belum selaras untuk LONG).`);
+            return null;
+          }
+          if (report.sentiment === 'BEARISH') {
+            rejectedNotes.push(`${symbol}: Wait & See (sentimen berita RSS Bearish berlawanan dengan LONG).`);
+            return null;
+          }
+          if (lvl1h?.ema20 && lvl1h.atr14 && livePrice - lvl1h.ema20 > lvl1h.atr14 * 1.35) {
+            rejectedNotes.push(`${symbol}: Wait & See (harga terlalu jauh di atas EMA20 1H, rawan koreksi).`);
+            return null;
+          }
+          if (strategy.tvAiSignals && strategy.tvAiSignals.compositeScore <= -15) {
+            rejectedNotes.push(`${symbol}: Wait & See (sinyal ML berlawanan dengan arah LONG).`);
+            return null;
+          }
+        } else if (strategy.action === 'SHORT') {
+          if (lvl15?.trend === 'UPTREND' || lvl1h?.trend === 'UPTREND' || lvl4h?.trend === 'UPTREND') {
+            rejectedNotes.push(`${symbol}: Wait & See (tren 15m/1H/4H belum selaras untuk SHORT).`);
+            return null;
+          }
+          if (report.sentiment === 'BULLISH') {
+            rejectedNotes.push(`${symbol}: Wait & See (sentimen berita RSS Bullish berlawanan dengan SHORT).`);
+            return null;
+          }
+          if (lvl1h?.ema20 && lvl1h.atr14 && lvl1h.ema20 - livePrice > lvl1h.atr14 * 1.35) {
+            rejectedNotes.push(`${symbol}: Wait & See (harga terlalu jauh di bawah EMA20 1H, rawan pantulan).`);
+            return null;
+          }
+          if (strategy.tvAiSignals && strategy.tvAiSignals.compositeScore >= 15) {
+            rejectedNotes.push(`${symbol}: Wait & See (sinyal ML berlawanan dengan arah SHORT).`);
+            return null;
+          }
+        }
+
+        if (snap15?.volumeVerdict === 'WEAK') {
+          rejectedNotes.push(`${symbol}: Wait & See (volume lemah, rawan false breakout).`);
+          return null;
+        }
+
         const conf = strategy.confluenceScore ?? strategy.confidence;
-        if (conf < 64 || strategy.riskRewardRatio < 1.95) {
+        if (conf < 70 || strategy.riskRewardRatio < 2.0) {
           rejectedNotes.push(
-            `${symbol}: konfluensi Analis ${conf}% / R:R 1:${strategy.riskRewardRatio.toFixed(2)} belum memenuhi standar ketat.`
+            `${symbol}: konfluensi Analis ${conf}% / R:R 1:${strategy.riskRewardRatio.toFixed(2)} belum memenuhi standar ketat (min 70% & 1:2).`
           );
           return null;
         }
