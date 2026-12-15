@@ -11,6 +11,9 @@ export interface SyncedTradingState {
   alerts: unknown[];
   paperPositions: unknown[];
   aiPositions: unknown[];
+  capitalBotState?: Record<string, unknown> | null;
+  quantAnalystHistory?: unknown[];
+  quantWaitGuard?: Record<string, { reason: string; updatedAt: number }>;
   preferences: {
     uiTheme: 'dark-neon' | 'neumorphism' | 'glassmorphism';
     timezone: string;
@@ -134,6 +137,9 @@ export const CLOUDFLARE_D1_SCHEMA_STATEMENTS: string[] = [
     alerts_json TEXT NOT NULL,
     paper_positions_json TEXT NOT NULL,
     ai_positions_json TEXT NOT NULL,
+    capital_bot_json TEXT DEFAULT 'null',
+    quant_history_json TEXT DEFAULT '[]',
+    quant_wait_guard_json TEXT DEFAULT '{}',
     preferences_json TEXT NOT NULL,
     updated_at INTEGER NOT NULL,
     FOREIGN KEY (user_sub) REFERENCES users(user_sub) ON DELETE CASCADE
@@ -336,16 +342,33 @@ async function queryD1(
   return queryD1ViaRestApi(sql, safeParams);
 }
 
+const CLOUDFLARE_D1_MIGRATION_STATEMENTS: string[] = [
+  `ALTER TABLE user_trading_state ADD COLUMN capital_bot_json TEXT DEFAULT 'null'`,
+  `ALTER TABLE user_trading_state ADD COLUMN quant_history_json TEXT DEFAULT '[]'`,
+  `ALTER TABLE user_trading_state ADD COLUMN quant_wait_guard_json TEXT DEFAULT '{}'`,
+];
+
 export async function ensureD1Schema(force = false): Promise<void> {
   const binding = getCloudflareD1Binding();
   const cfg = getD1Config();
   if (!binding && !cfg.configured) return;
 
-  const key = binding ? 'worker-binding' : `${cfg.accountId}:${cfg.databaseId}`;
+  const key = binding ? 'worker-binding-v2' : `${cfg.accountId}:${cfg.databaseId}:v2`;
   if (!force && globalD1.__d1SchemaReadyKey === key) return;
 
   for (const stmt of CLOUDFLARE_D1_SCHEMA_STATEMENTS) {
     await queryD1(stmt, []);
+  }
+  // Safe idempotent column migrations for existing tradebot-db tables (ignore duplicate column errors)
+  for (const alterStmt of CLOUDFLARE_D1_MIGRATION_STATEMENTS) {
+    try {
+      await queryD1(alterStmt, []);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message.toLowerCase() : String(err || '').toLowerCase();
+      if (!msg.includes('duplicate column') && !msg.includes('already exists')) {
+        console.warn('Non-fatal D1 migration notice:', msg);
+      }
+    }
   }
   globalD1.__d1SchemaReadyKey = key;
 }
@@ -414,6 +437,48 @@ export function sanitizeTradingStatePayload(raw: unknown): SyncedTradingState | 
     : [];
   const aiPositions = Array.isArray(obj['aiPositions']) ? obj['aiPositions'].slice(0, 120) : [];
 
+  let capitalBotState: Record<string, unknown> | null = null;
+  if (obj['capitalBotState'] && typeof obj['capitalBotState'] === 'object' && !Array.isArray(obj['capitalBotState'])) {
+    const rawBot = obj['capitalBotState'] as Record<string, unknown>;
+    const initCap = Number(rawBot['initialCapitalUsdt']);
+    const cashBal = Number(rawBot['cashBalanceUsdt']);
+    capitalBotState = {
+      running: Boolean(rawBot['running']),
+      initialCapitalUsdt: Number.isFinite(initCap) && initCap >= 5 ? Math.min(1_000_000, initCap) : 50,
+      cashBalanceUsdt: Number.isFinite(cashBal) && cashBal >= 0 ? Math.min(10_000_000, cashBal) : 50,
+      startedAt: Number.isFinite(Number(rawBot['startedAt'])) ? Number(rawBot['startedAt']) : null,
+      lastScanAt: Number.isFinite(Number(rawBot['lastScanAt'])) ? Number(rawBot['lastScanAt']) : null,
+      totalScans: Number.isFinite(Number(rawBot['totalScans'])) ? Math.max(0, Math.floor(Number(rawBot['totalScans']))) : 0,
+      positions: Array.isArray(rawBot['positions']) ? rawBot['positions'].slice(0, 120) : [],
+      logs: Array.isArray(rawBot['logs']) ? rawBot['logs'].slice(0, 60) : [],
+      activeStrategyPlan:
+        rawBot['activeStrategyPlan'] && typeof rawBot['activeStrategyPlan'] === 'object'
+          ? rawBot['activeStrategyPlan']
+          : null,
+    };
+  }
+
+  const quantAnalystHistory = Array.isArray(obj['quantAnalystHistory'])
+    ? obj['quantAnalystHistory'].slice(0, 12)
+    : [];
+
+  const quantWaitGuard: Record<string, { reason: string; updatedAt: number }> = {};
+  if (obj['quantWaitGuard'] && typeof obj['quantWaitGuard'] === 'object' && !Array.isArray(obj['quantWaitGuard'])) {
+    for (const [k, v] of Object.entries(obj['quantWaitGuard'] as Record<string, unknown>).slice(0, 40)) {
+      if (v && typeof v === 'object') {
+        const entry = v as Record<string, unknown>;
+        const sym = k.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24);
+        const updatedAtVal = Number(entry['updatedAt']);
+        if (sym && Number.isFinite(updatedAtVal) && updatedAtVal > 0) {
+          quantWaitGuard[sym] = {
+            reason: typeof entry['reason'] === 'string' ? entry['reason'].slice(0, 280) : 'Wait & See',
+            updatedAt: Math.floor(updatedAtVal),
+          };
+        }
+      }
+    }
+  }
+
   const rawPrefs = (obj['preferences'] ?? {}) as Record<string, unknown>;
   const uiThemeRaw = rawPrefs['uiTheme'];
   const uiTheme: SyncedTradingState['preferences']['uiTheme'] =
@@ -444,6 +509,9 @@ export function sanitizeTradingStatePayload(raw: unknown): SyncedTradingState | 
     alerts,
     paperPositions,
     aiPositions,
+    capitalBotState,
+    quantAnalystHistory,
+    quantWaitGuard,
     preferences: {
       uiTheme,
       timezone,
@@ -480,25 +548,17 @@ export async function loadUserTradingState(userSub: string): Promise<{
 
   await ensureD1Schema();
   let rows: D1QueryResultRow[];
-  try {
-    rows = await queryD1(
-      `SELECT active_pair_json, watchlist_json, alerts_json, paper_positions_json, ai_positions_json, preferences_json, updated_at
+  const selectSql = `SELECT active_pair_json, watchlist_json, alerts_json, paper_positions_json, ai_positions_json, capital_bot_json, quant_history_json, quant_wait_guard_json, preferences_json, updated_at
        FROM user_trading_state
        WHERE user_sub = ?
-       LIMIT 1`,
-      [userSub]
-    );
+       LIMIT 1`;
+  try {
+    rows = await queryD1(selectSql, [userSub]);
   } catch (err) {
     if (isMissingTableError(err)) {
       globalD1.__d1SchemaReadyKey = undefined;
       await ensureD1Schema(true);
-      rows = await queryD1(
-        `SELECT active_pair_json, watchlist_json, alerts_json, paper_positions_json, ai_positions_json, preferences_json, updated_at
-         FROM user_trading_state
-         WHERE user_sub = ?
-         LIMIT 1`,
-        [userSub]
-      );
+      rows = await queryD1(selectSql, [userSub]);
     } else {
       throw err;
     }
@@ -515,6 +575,9 @@ export async function loadUserTradingState(userSub: string): Promise<{
     alerts: safeJsonParse(row['alerts_json'], []),
     paperPositions: safeJsonParse(row['paper_positions_json'], []),
     aiPositions: safeJsonParse(row['ai_positions_json'], []),
+    capitalBotState: safeJsonParse(row['capital_bot_json'], null),
+    quantAnalystHistory: safeJsonParse(row['quant_history_json'], []),
+    quantWaitGuard: safeJsonParse(row['quant_wait_guard_json'], {}),
     preferences: safeJsonParse(row['preferences_json'], {}),
     updatedAt: Number(row['updated_at']) || Date.now(),
   });
@@ -532,7 +595,7 @@ async function syncTradeJournalRowsToD1(
   const now = Date.now();
   const records: Array<{
     id: string;
-    source: 'AI' | 'PAPER';
+    source: 'AI' | 'PAPER' | 'CAPITAL_BOT';
     symbol: string;
     category: string;
     side: string;
@@ -565,6 +628,43 @@ async function syncTradeJournalRowsToD1(
       entryPrice,
       stopLoss: Number.isFinite(Number(p['stopLoss'])) ? Number(p['stopLoss']) : null,
       takeProfit: Number.isFinite(Number(p['takeProfit1'])) ? Number(p['takeProfit1']) : null,
+      leverage: Number.isFinite(Number(p['leverage'])) ? Number(p['leverage']) : null,
+      marginUsdt: Number.isFinite(Number(p['marginUsdt'])) ? Number(p['marginUsdt']) : null,
+      realizedPnlUsdt: Number.isFinite(Number(p['realizedPnl']))
+        ? Number(p['realizedPnl'])
+        : Number.isFinite(Number(p['realizedPnlUsdt']))
+          ? Number(p['realizedPnlUsdt'])
+          : null,
+      createdAt: Number.isFinite(Number(p['createdAt'])) ? Math.floor(Number(p['createdAt'])) : now,
+      closedAt: Number.isFinite(Number(p['closedAt'])) ? Math.floor(Number(p['closedAt'])) : null,
+    });
+  }
+
+  const botPositions = Array.isArray(state.capitalBotState?.['positions'])
+    ? (state.capitalBotState?.['positions'] as unknown[])
+    : [];
+  for (const item of botPositions.slice(0, 60)) {
+    if (!item || typeof item !== 'object') continue;
+    const p = item as Record<string, unknown>;
+    const id = typeof p['id'] === 'string' ? p['id'].slice(0, 80) : '';
+    const symbol = typeof p['symbol'] === 'string' ? p['symbol'].slice(0, 36) : '';
+    const entryPrice = Number(p['entryPrice']);
+    if (!id || !symbol || !Number.isFinite(entryPrice)) continue;
+
+    records.push({
+      id,
+      source: 'CAPITAL_BOT',
+      symbol,
+      category: typeof p['category'] === 'string' ? p['category'].slice(0, 20) : 'linear',
+      side: typeof p['side'] === 'string' ? p['side'].slice(0, 16) : 'LONG',
+      status: typeof p['status'] === 'string' ? p['status'].slice(0, 24) : 'OPEN',
+      entryPrice,
+      stopLoss: Number.isFinite(Number(p['stopLoss'])) ? Number(p['stopLoss']) : null,
+      takeProfit: Number.isFinite(Number(p['takeProfit2']))
+        ? Number(p['takeProfit2'])
+        : Number.isFinite(Number(p['takeProfit1']))
+          ? Number(p['takeProfit1'])
+          : null,
       leverage: Number.isFinite(Number(p['leverage'])) ? Number(p['leverage']) : null,
       marginUsdt: Number.isFinite(Number(p['marginUsdt'])) ? Number(p['marginUsdt']) : null,
       realizedPnlUsdt: Number.isFinite(Number(p['realizedPnlUsdt']))
@@ -601,8 +701,8 @@ async function syncTradeJournalRowsToD1(
     });
   }
 
-  // Upsert latest trade records into normalized SQL table (capped to recent 30 per sync for D1 write quota efficiency)
-  for (const rec of records.slice(0, 30)) {
+  // Upsert latest trade records into normalized SQL table (capped to recent 40 per sync for D1 write quota efficiency)
+  for (const rec of records.slice(0, 40)) {
     await queryD1(
       `INSERT INTO trade_journal_records (
         id, user_sub, source, symbol, category, side, status,
@@ -672,10 +772,26 @@ export async function saveUserTradingState(
 
   // Keep each JSON column comfortably below Cloudflare D1's 1 MB row/statement limit
   const activePairJson = JSON.stringify(payloadToStore.activePair);
-  const watchlistJson = fitArrayJsonForD1(payloadToStore.watchlistKeys, 32_000);
-  const alertsJson = fitArrayJsonForD1(payloadToStore.alerts, 96_000);
-  const paperPositionsJson = fitArrayJsonForD1(payloadToStore.paperPositions, 220_000);
-  const aiPositionsJson = fitArrayJsonForD1(payloadToStore.aiPositions, 220_000);
+  const watchlistJson = fitArrayJsonForD1(payloadToStore.watchlistKeys, 28_000);
+  const alertsJson = fitArrayJsonForD1(payloadToStore.alerts, 64_000);
+  const paperPositionsJson = fitArrayJsonForD1(payloadToStore.paperPositions, 160_000);
+  const aiPositionsJson = fitArrayJsonForD1(payloadToStore.aiPositions, 180_000);
+
+  let capitalBotJson = 'null';
+  if (payloadToStore.capitalBotState) {
+    const botCopy: Record<string, unknown> = { ...payloadToStore.capitalBotState };
+    let serializedBot = JSON.stringify(botCopy);
+    if (Buffer.byteLength(serializedBot, 'utf8') > 180_000) {
+      const posArr = Array.isArray(botCopy['positions']) ? botCopy['positions'] : [];
+      const logsArr = Array.isArray(botCopy['logs']) ? botCopy['logs'] : [];
+      botCopy['logs'] = logsArr.slice(0, 30);
+      botCopy['positions'] = JSON.parse(fitArrayJsonForD1(posArr, 140_000));
+      serializedBot = JSON.stringify(botCopy);
+    }
+    capitalBotJson = serializedBot;
+  }
+  const quantHistoryJson = fitArrayJsonForD1(payloadToStore.quantAnalystHistory || [], 96_000);
+  const quantWaitGuardJson = JSON.stringify(payloadToStore.quantWaitGuard || {});
   const preferencesJson = JSON.stringify(payloadToStore.preferences);
 
   const persistPrimarySnapshot = async () => {
@@ -683,14 +799,18 @@ export async function saveUserTradingState(
     await queryD1(
       `INSERT INTO user_trading_state (
         user_sub, active_pair_json, watchlist_json, alerts_json,
-        paper_positions_json, ai_positions_json, preferences_json, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        paper_positions_json, ai_positions_json, capital_bot_json,
+        quant_history_json, quant_wait_guard_json, preferences_json, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_sub) DO UPDATE SET
         active_pair_json = excluded.active_pair_json,
         watchlist_json = excluded.watchlist_json,
         alerts_json = excluded.alerts_json,
         paper_positions_json = excluded.paper_positions_json,
         ai_positions_json = excluded.ai_positions_json,
+        capital_bot_json = excluded.capital_bot_json,
+        quant_history_json = excluded.quant_history_json,
+        quant_wait_guard_json = excluded.quant_wait_guard_json,
         preferences_json = excluded.preferences_json,
         updated_at = excluded.updated_at`,
       [
@@ -700,6 +820,9 @@ export async function saveUserTradingState(
         alertsJson,
         paperPositionsJson,
         aiPositionsJson,
+        capitalBotJson,
+        quantHistoryJson,
+        quantWaitGuardJson,
         preferencesJson,
         savedAt,
       ]

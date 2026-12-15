@@ -7,16 +7,14 @@
   ],
   // Menjaga semua Environment Variables & Secrets di Dashboard Cloudflare agar tidak terhapus saat deploy
   "keep_vars": true,
-  // Catatan Cloudflare Wrangler: belum ada opsi "keep_bindings".
-  // Agar binding D1/KV/R2 tidak lepas saat deploy ulang, aktifkan blok di bawah dan isi database_name & database_id Anda
-  // (atau gunakan CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_D1_DATABASE_ID, CLOUDFLARE_API_TOKEN di Variables & Secrets).
-  // "d1_databases": [
-  //   {
-  //     "binding": "DB",
-  //     "database_name": "NAMA_DATABASE_D1_ANDA",
-  //     "database_id": "UUID_DATABASE_D1_ANDA"
-  //   }
-  // ],
+  // Binding D1 permanen agar tidak ikut terhapus setiap kali deploy ulang
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "tradebot-db",
+      "database_id": "699324ff-b140-40b5-8bca-125ca6e1ac65"
+    }
+  ],
   "build": {
     "command": "npm run build"
   },

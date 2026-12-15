@@ -47,6 +47,8 @@ interface QuantAnalystPanelProps {
     report: QuantAnalystReport
   ) => Promise<{ ok: boolean; mode: 'EXECUTED' | 'PAUSED_WAIT' | 'PLAN_ONLY'; message: string }>;
   onReportGenerated?: (report: QuantAnalystReport) => void;
+  syncedHistory?: QuantAnalystReport[];
+  onHistoryChange?: (items: QuantAnalystReport[]) => void;
   onOpenBotModal: () => void;
   onInspectChart: (symbol: string, category: BybitCategory) => void;
 }
@@ -328,6 +330,8 @@ export function QuantAnalystPanel({
   onClearSymbolOverride,
   onApplyToBotModal,
   onReportGenerated,
+  syncedHistory,
+  onHistoryChange,
   onOpenBotModal,
   onInspectChart,
 }: QuantAnalystPanelProps) {
@@ -344,9 +348,11 @@ export function QuantAnalystPanel({
 
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [history, setHistory] = useState<QuantAnalystReport[]>(() => loadHistory());
+  const [history, setHistory] = useState<QuantAnalystReport[]>(() =>
+    syncedHistory && syncedHistory.length > 0 ? syncedHistory.slice(0, MAX_HISTORY_ITEMS) : loadHistory()
+  );
   const [currentReport, setCurrentReport] = useState<QuantAnalystReport | null>(
-    () => loadHistory()[0] ?? null
+    () => (syncedHistory && syncedHistory.length > 0 ? syncedHistory[0] : loadHistory()[0]) ?? null
   );
 
   const [applyingBot, setApplyingBot] = useState<boolean>(false);
@@ -375,6 +381,21 @@ export function QuantAnalystPanel({
       onClearSymbolOverride?.();
     }
   }, [initialSymbolOverride, onClearSymbolOverride]);
+
+  // Sync Cloud-hydrated history into panel state whenever parent updates it
+  useEffect(() => {
+    if (!Array.isArray(syncedHistory)) return;
+    const next = syncedHistory.slice(0, MAX_HISTORY_ITEMS);
+    setHistory((prev) => {
+      const sameLength = prev.length === next.length;
+      const sameIds = sameLength && prev.every((item, idx) => item.id === next[idx]?.id);
+      return sameIds ? prev : next;
+    });
+    setCurrentReport((prev) => {
+      if (prev && next.some((item) => item.id === prev.id)) return prev;
+      return next[0] ?? null;
+    });
+  }, [syncedHistory]);
 
   // Persist analysis history cleanly
   useEffect(() => {
@@ -573,13 +594,20 @@ export function QuantAnalystPanel({
           source: nextReport.priceSource,
         });
       }
-      setHistory((prev) => [nextReport, ...prev.filter((r) => r.id !== nextReport.id)].slice(0, MAX_HISTORY_ITEMS));
+      setHistory((prev) => {
+        const updated = [nextReport, ...prev.filter((r) => r.id !== nextReport.id)].slice(
+          0,
+          MAX_HISTORY_ITEMS
+        );
+        onHistoryChange?.(updated);
+        return updated;
+      });
     } catch (err: any) {
       setErrorMsg(err?.message || 'Gagal menjalankan analisis kuantitatif pasar.');
     } finally {
       setLoading(false);
     }
-  }, [selectedSymbol, selectedCategory, userNotes, selectedLivePrice, attachedChart, onReportGenerated]);
+  }, [selectedSymbol, selectedCategory, userNotes, selectedLivePrice, attachedChart, onReportGenerated, onHistoryChange]);
 
   const handleApplyToBot = useCallback(async () => {
     if (!currentReport || applyingBot) return;
@@ -949,6 +977,7 @@ export function QuantAnalystPanel({
                   onClick={() => {
                     setHistory([]);
                     setCurrentReport(null);
+                    onHistoryChange?.([]);
                   }}
                   className="text-[11px] text-[var(--text-muted)] hover:text-[var(--bear-color)] inline-flex items-center gap-1 cursor-pointer"
                 >

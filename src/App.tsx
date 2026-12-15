@@ -326,6 +326,28 @@ export default function App() {
   const autoAiEntryRef = useRef(autoAiEntry);
   autoAiEntryRef.current = autoAiEntry;
 
+  const [quantAnalystHistory, setQuantAnalystHistory] = useState<QuantAnalystReport[]>(() => {
+    try {
+      const raw = localStorage.getItem('tradebot_quant_analyst_history_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as QuantAnalystReport[]).slice(0, 8) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'tradebot_quant_analyst_history_v1',
+        JSON.stringify(quantAnalystHistory.slice(0, 8))
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [quantAnalystHistory]);
+
   useEffect(() => {
     try {
       localStorage.setItem('tradebot_quant_wait_guard_v1', JSON.stringify(quantWaitGuard));
@@ -452,13 +474,46 @@ export default function App() {
   const isHydratingCloudRef = useRef<boolean>(false);
   const hasInitialCloudSyncRef = useRef<boolean>(false);
   const lastSyncedDigestRef = useRef<string>('');
+  const hydrateCapitalBotRef = useRef<((state: any) => void) | null>(null);
 
-  const syncableStateRef = useRef({
+  const buildSyncDigest = useCallback((snapshot: any) => {
+    const bot = snapshot?.capitalBotState;
+    const stableBot =
+      bot && typeof bot === 'object'
+        ? {
+            running: Boolean(bot.running),
+            initialCapitalUsdt: bot.initialCapitalUsdt,
+            cashBalanceUsdt: bot.cashBalanceUsdt,
+            startedAt: bot.startedAt ?? null,
+            positions: Array.isArray(bot.positions) ? bot.positions : [],
+            logs: Array.isArray(bot.logs) ? bot.logs : [],
+            activeStrategyPlan: bot.activeStrategyPlan ?? null,
+          }
+        : null;
+    return JSON.stringify({
+      activePair: snapshot?.activePair,
+      watchlistKeys: snapshot?.watchlistKeys,
+      alerts: snapshot?.alerts,
+      paperPositions: snapshot?.paperPositions,
+      aiPositions: snapshot?.aiPositions,
+      capitalBotState: stableBot,
+      quantAnalystHistory: Array.isArray(snapshot?.quantAnalystHistory)
+        ? snapshot.quantAnalystHistory
+        : [],
+      quantWaitGuard: snapshot?.quantWaitGuard ?? {},
+      preferences: snapshot?.preferences,
+    });
+  }, []);
+
+  const syncableStateRef = useRef<any>({
     activePair: { symbol, category, interval },
     watchlistKeys,
     alerts,
     paperPositions,
     aiPositions,
+    capitalBotState: null,
+    quantAnalystHistory,
+    quantWaitGuard,
     preferences: {
       uiTheme,
       timezone,
@@ -471,154 +526,169 @@ export default function App() {
     },
   });
 
-  syncableStateRef.current = {
-    activePair: { symbol, category, interval },
-    watchlistKeys,
-    alerts,
-    paperPositions,
-    aiPositions,
-    preferences: {
-      uiTheme,
-      timezone,
-      soundEnabled,
-      aiStakeUsdt,
-      aiLeverageMode,
-      aiManualLeverage,
-      aiTpTarget,
-      autoAiEntry,
-    },
-  };
+  const applyCloudTradingState = useCallback(
+    (cloud: any) => {
+      if (!cloud || typeof cloud !== 'object') return;
+      isHydratingCloudRef.current = true;
 
-  const applyCloudTradingState = useCallback((cloud: any) => {
-    if (!cloud || typeof cloud !== 'object') return;
-    isHydratingCloudRef.current = true;
-
-    try {
-      if (cloud.activePair && typeof cloud.activePair.symbol === 'string') {
-        const nextSym = cloud.activePair.symbol.trim().toUpperCase();
-        const nextCat =
-          cloud.activePair.category === 'spot' ||
-          cloud.activePair.category === 'inverse' ||
-          cloud.activePair.category === 'option'
-            ? cloud.activePair.category
-            : 'linear';
-        const nextIv: BybitInterval =
-          cloud.activePair.interval === '1' ||
-          cloud.activePair.interval === '5' ||
-          cloud.activePair.interval === '15' ||
-          cloud.activePair.interval === '60' ||
-          cloud.activePair.interval === '240' ||
-          cloud.activePair.interval === 'D'
-            ? cloud.activePair.interval
-            : '15';
-        if (nextSym.length >= 3) {
-          setSymbol(nextSym);
-          setCategory(nextCat);
-          setInterval(nextIv);
-        }
-      }
-      if (Array.isArray(cloud.watchlistKeys)) {
-        setWatchlistKeys(cloud.watchlistKeys);
-      }
-      if (Array.isArray(cloud.alerts)) {
-        setAlerts(cloud.alerts as PriceAlert[]);
-      }
-      if (Array.isArray(cloud.paperPositions)) {
-        setPaperPositions(cloud.paperPositions as PaperPosition[]);
-      }
-      if (Array.isArray(cloud.aiPositions)) {
-        setAiPositions(cloud.aiPositions as AITradePosition[]);
-      }
-      if (cloud.preferences && typeof cloud.preferences === 'object') {
-        const p = cloud.preferences;
-        if (p.uiTheme === 'dark-neon' || p.uiTheme === 'neumorphism' || p.uiTheme === 'glassmorphism') {
-          setUiTheme(p.uiTheme);
-        }
-        if (typeof p.timezone === 'string' && p.timezone.length > 0) {
-          setTimezone(p.timezone);
-        }
-        if (typeof p.soundEnabled === 'boolean') {
-          setSoundEnabled(p.soundEnabled);
-        }
-        if (Number.isFinite(Number(p.aiStakeUsdt)) && Number(p.aiStakeUsdt) >= 1) {
-          setAiStakeUsdt(Number(p.aiStakeUsdt));
-        }
-        if (p.aiLeverageMode === 'AUTO' || p.aiLeverageMode === 'MANUAL') {
-          setAiLeverageMode(p.aiLeverageMode);
-        }
-        if (Number.isFinite(Number(p.aiManualLeverage)) && Number(p.aiManualLeverage) >= 1) {
-          setAiManualLeverage(Math.min(125, Math.round(Number(p.aiManualLeverage))));
-        }
-        if (p.aiTpTarget === 'TP1' || p.aiTpTarget === 'TP2' || p.aiTpTarget === 'TP3') {
-          setAiTpTarget(p.aiTpTarget);
-        }
-        if (typeof p.autoAiEntry === 'boolean') {
-          setAutoAiEntry(p.autoAiEntry);
-        }
-      }
-
-      const normalizedDigest = JSON.stringify({
-        activePair: cloud.activePair,
-        watchlistKeys: cloud.watchlistKeys,
-        alerts: cloud.alerts,
-        paperPositions: cloud.paperPositions,
-        aiPositions: cloud.aiPositions,
-        preferences: cloud.preferences,
-      });
-      lastSyncedDigestRef.current = normalizedDigest;
-
-      if (Number.isFinite(Number(cloud.updatedAt))) {
-        localStorage.setItem(STATE_UPDATED_AT_KEY, String(Math.floor(Number(cloud.updatedAt))));
-      }
-    } catch {
-      // ignore hydration error
-    } finally {
-      window.setTimeout(() => {
-        isHydratingCloudRef.current = false;
-      }, 250);
-    }
-  }, []);
-
-  const pushStateToCloudD1 = useCallback(async (force = false) => {
-    const snapshot = syncableStateRef.current;
-    const digest = JSON.stringify(snapshot);
-    if (!force && digest === lastSyncedDigestRef.current) return;
-
-    setSyncState('syncing');
-    setSyncError(null);
-    try {
-      const res = await fetch('/api/sync/state', {
-        method: 'PUT',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...snapshot, updatedAt: Date.now() }),
-      });
-      const data = (await res.json().catch(() => null)) as {
-        ok?: boolean;
-        updatedAt?: number;
-        backend?: 'cloudflare_d1' | 'session_memory';
-        error?: string;
-      } | null;
-
-      if (!res.ok || !data?.ok) {
-        throw new Error(data?.error || 'Gagal menyimpan ke Cloud Database.');
-      }
-
-      lastSyncedDigestRef.current = digest;
-      const ts = data.updatedAt || Date.now();
-      setLastSyncedAt(ts);
-      setSyncBackend(data.backend || null);
-      setSyncState('synced');
       try {
-        localStorage.setItem(STATE_UPDATED_AT_KEY, String(ts));
+        if (cloud.activePair && typeof cloud.activePair.symbol === 'string') {
+          const nextSym = cloud.activePair.symbol.trim().toUpperCase();
+          const nextCat =
+            cloud.activePair.category === 'spot' ||
+            cloud.activePair.category === 'inverse' ||
+            cloud.activePair.category === 'option'
+              ? cloud.activePair.category
+              : 'linear';
+          const nextIv: BybitInterval =
+            cloud.activePair.interval === '1' ||
+            cloud.activePair.interval === '5' ||
+            cloud.activePair.interval === '15' ||
+            cloud.activePair.interval === '60' ||
+            cloud.activePair.interval === '240' ||
+            cloud.activePair.interval === 'D'
+              ? cloud.activePair.interval
+              : '15';
+          if (nextSym.length >= 3) {
+            setSymbol(nextSym);
+            setCategory(nextCat);
+            setInterval(nextIv);
+          }
+        }
+        if (Array.isArray(cloud.watchlistKeys)) {
+          setWatchlistKeys(cloud.watchlistKeys);
+        }
+        if (Array.isArray(cloud.alerts)) {
+          setAlerts(cloud.alerts as PriceAlert[]);
+        }
+        if (Array.isArray(cloud.paperPositions)) {
+          setPaperPositions(cloud.paperPositions as PaperPosition[]);
+        }
+        if (Array.isArray(cloud.aiPositions)) {
+          setAiPositions(cloud.aiPositions as AITradePosition[]);
+        }
+        if (cloud.capitalBotState && typeof cloud.capitalBotState === 'object') {
+          hydrateCapitalBotRef.current?.(cloud.capitalBotState);
+        }
+        if (Array.isArray(cloud.quantAnalystHistory)) {
+          setQuantAnalystHistory((cloud.quantAnalystHistory as QuantAnalystReport[]).slice(0, 8));
+        }
+        if (cloud.quantWaitGuard && typeof cloud.quantWaitGuard === 'object') {
+          const now = Date.now();
+          const cleanGuard: Record<string, { reason: string; updatedAt: number }> = {};
+          for (const [k, v] of Object.entries(cloud.quantWaitGuard as Record<string, any>)) {
+            if (v && typeof v.updatedAt === 'number' && now - v.updatedAt < 60 * 60 * 1000) {
+              cleanGuard[k.toUpperCase()] = {
+                reason: String(v.reason || 'Wait & See'),
+                updatedAt: v.updatedAt,
+              };
+            }
+          }
+          setQuantWaitGuard(cleanGuard);
+        }
+        if (cloud.preferences && typeof cloud.preferences === 'object') {
+          const p = cloud.preferences;
+          if (
+            p.uiTheme === 'dark-neon' ||
+            p.uiTheme === 'neumorphism' ||
+            p.uiTheme === 'glassmorphism'
+          ) {
+            setUiTheme(p.uiTheme);
+          }
+          if (typeof p.timezone === 'string' && p.timezone.length > 0) {
+            setTimezone(p.timezone);
+          }
+          if (typeof p.soundEnabled === 'boolean') {
+            setSoundEnabled(p.soundEnabled);
+          }
+          if (Number.isFinite(Number(p.aiStakeUsdt)) && Number(p.aiStakeUsdt) >= 1) {
+            setAiStakeUsdt(Number(p.aiStakeUsdt));
+          }
+          if (p.aiLeverageMode === 'AUTO' || p.aiLeverageMode === 'MANUAL') {
+            setAiLeverageMode(p.aiLeverageMode);
+          }
+          if (Number.isFinite(Number(p.aiManualLeverage)) && Number(p.aiManualLeverage) >= 1) {
+            setAiManualLeverage(Math.min(125, Math.round(Number(p.aiManualLeverage))));
+          }
+          if (p.aiTpTarget === 'TP1' || p.aiTpTarget === 'TP2' || p.aiTpTarget === 'TP3') {
+            setAiTpTarget(p.aiTpTarget);
+          }
+          if (typeof p.autoAiEntry === 'boolean') {
+            setAutoAiEntry(p.autoAiEntry);
+          }
+        }
+
+        lastSyncedDigestRef.current = buildSyncDigest({
+          activePair: cloud.activePair,
+          watchlistKeys: cloud.watchlistKeys,
+          alerts: cloud.alerts,
+          paperPositions: cloud.paperPositions,
+          aiPositions: cloud.aiPositions,
+          capitalBotState: cloud.capitalBotState ?? syncableStateRef.current.capitalBotState,
+          quantAnalystHistory: Array.isArray(cloud.quantAnalystHistory)
+            ? cloud.quantAnalystHistory
+            : syncableStateRef.current.quantAnalystHistory,
+          quantWaitGuard: cloud.quantWaitGuard ?? syncableStateRef.current.quantWaitGuard,
+          preferences: cloud.preferences,
+        });
+
+        if (Number.isFinite(Number(cloud.updatedAt))) {
+          localStorage.setItem(STATE_UPDATED_AT_KEY, String(Math.floor(Number(cloud.updatedAt))));
+        }
       } catch {
-        // ignore
+        // ignore hydration error
+      } finally {
+        window.setTimeout(() => {
+          isHydratingCloudRef.current = false;
+        }, 300);
       }
-    } catch (err) {
-      setSyncState('error');
-      setSyncError(err instanceof Error ? err.message : 'Gagal sinkronisasi Cloud.');
-    }
-  }, []);
+    },
+    [buildSyncDigest]
+  );
+
+  const pushStateToCloudD1 = useCallback(
+    async (force = false) => {
+      const snapshot = syncableStateRef.current;
+      const digest = buildSyncDigest(snapshot);
+      if (!force && digest === lastSyncedDigestRef.current) return;
+
+      setSyncState('syncing');
+      setSyncError(null);
+      try {
+        const res = await fetch('/api/sync/state', {
+          method: 'PUT',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...snapshot, updatedAt: Date.now() }),
+        });
+        const data = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          updatedAt?: number;
+          backend?: 'cloudflare_d1' | 'session_memory';
+          error?: string;
+        } | null;
+
+        if (!res.ok || !data?.ok) {
+          throw new Error(data?.error || 'Gagal menyimpan ke Cloud Database.');
+        }
+
+        lastSyncedDigestRef.current = digest;
+        const ts = data.updatedAt || Date.now();
+        setLastSyncedAt(ts);
+        setSyncBackend(data.backend || null);
+        setSyncState('synced');
+        try {
+          localStorage.setItem(STATE_UPDATED_AT_KEY, String(ts));
+        } catch {
+          // ignore
+        }
+      } catch (err) {
+        setSyncState('error');
+        setSyncError(err instanceof Error ? err.message : 'Gagal sinkronisasi Cloud.');
+      }
+    },
+    [buildSyncDigest]
+  );
 
   const pullStateFromCloudD1 = useCallback(
     async (options?: { forceApply?: boolean; seedIfEmpty?: boolean }) => {
@@ -642,10 +712,15 @@ export default function App() {
         if (data.state) {
           const localUpdatedAt = Number(localStorage.getItem(STATE_UPDATED_AT_KEY) || '0');
           const cloudUpdatedAt = Number(data.state.updatedAt || '0');
+          const localBot = syncableStateRef.current.capitalBotState;
           const hasLocalRecords =
             syncableStateRef.current.aiPositions.length > 0 ||
             syncableStateRef.current.paperPositions.length > 0 ||
-            syncableStateRef.current.alerts.length > 0;
+            syncableStateRef.current.alerts.length > 0 ||
+            (Array.isArray(localBot?.positions) && localBot.positions.length > 0) ||
+            (Array.isArray(localBot?.logs) && localBot.logs.length > 0) ||
+            (Array.isArray(syncableStateRef.current.quantAnalystHistory) &&
+              syncableStateRef.current.quantAnalystHistory.length > 0);
 
           if (options?.forceApply || !hasLocalRecords || cloudUpdatedAt >= localUpdatedAt) {
             applyCloudTradingState(data.state);
@@ -702,44 +777,6 @@ export default function App() {
   useEffect(() => {
     void refreshAuthStatus();
   }, [refreshAuthStatus]);
-
-  useEffect(() => {
-    try {
-      if (!isHydratingCloudRef.current) {
-        localStorage.setItem(STATE_UPDATED_AT_KEY, String(Date.now()));
-      }
-    } catch {
-      // ignore
-    }
-
-    if (!authUser || !hasInitialCloudSyncRef.current || isHydratingCloudRef.current) {
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      void pushStateToCloudD1(false);
-    }, 1800);
-
-    return () => window.clearTimeout(timer);
-  }, [
-    authUser,
-    symbol,
-    category,
-    interval,
-    watchlistKeys,
-    alerts,
-    paperPositions,
-    aiPositions,
-    uiTheme,
-    timezone,
-    soundEnabled,
-    aiStakeUsdt,
-    aiLeverageMode,
-    aiManualLeverage,
-    aiTpTarget,
-    autoAiEntry,
-    pushStateToCloudD1,
-  ]);
 
   const lastAnalyzedPriceRef = useRef<number>(0);
   const lastAnalyzedAtRef = useRef<number>(0);
@@ -1287,6 +1324,7 @@ export default function App() {
     applyQuantAnalystReport,
     clearActiveStrategyPlan,
     cancelPendingForWaitSymbol,
+    hydrateBotState: hydrateCapitalBotState,
   } = useCapitalBot({
     tickers,
     livePricesMap,
@@ -1294,6 +1332,109 @@ export default function App() {
     blockedWaitSymbols: quantWaitGuard,
     onNotify: setRecentAlertBanner,
   });
+
+  hydrateCapitalBotRef.current = hydrateCapitalBotState;
+
+  // Keep complete trading & AI Bot snapshot fresh for automatic Cloud D1 persistence
+  syncableStateRef.current = {
+    activePair: { symbol, category, interval },
+    watchlistKeys,
+    alerts,
+    paperPositions,
+    aiPositions,
+    capitalBotState,
+    quantAnalystHistory,
+    quantWaitGuard,
+    preferences: {
+      uiTheme,
+      timezone,
+      soundEnabled,
+      aiStakeUsdt,
+      aiLeverageMode,
+      aiManualLeverage,
+      aiTpTarget,
+      autoAiEntry,
+    },
+  };
+
+  // Automatic debounced Cloud D1 sync whenever ANY trading, Bot Modal, Posisi AI, Analis, or preference changes
+  useEffect(() => {
+    try {
+      if (!isHydratingCloudRef.current) {
+        localStorage.setItem(STATE_UPDATED_AT_KEY, String(Date.now()));
+      }
+    } catch {
+      // ignore
+    }
+
+    if (!authUser || !hasInitialCloudSyncRef.current || isHydratingCloudRef.current) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void pushStateToCloudD1(false);
+    }, 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    authUser,
+    symbol,
+    category,
+    interval,
+    watchlistKeys,
+    alerts,
+    paperPositions,
+    aiPositions,
+    capitalBotState,
+    quantAnalystHistory,
+    quantWaitGuard,
+    uiTheme,
+    timezone,
+    soundEnabled,
+    aiStakeUsdt,
+    aiLeverageMode,
+    aiManualLeverage,
+    aiTpTarget,
+    autoAiEntry,
+    pushStateToCloudD1,
+  ]);
+
+  // Best-effort keepalive flush to Cloud D1 when user closes tab or switches app
+  useEffect(() => {
+    if (!authUser) return;
+
+    const flushToCloud = () => {
+      if (!hasInitialCloudSyncRef.current || isHydratingCloudRef.current) return;
+      const snapshot = syncableStateRef.current;
+      const digest = buildSyncDigest(snapshot);
+      if (digest === lastSyncedDigestRef.current) return;
+      try {
+        void fetch('/api/sync/state', {
+          method: 'PUT',
+          credentials: 'include',
+          keepalive: true,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...snapshot, updatedAt: Date.now() }),
+        });
+        lastSyncedDigestRef.current = digest;
+      } catch {
+        // ignore network errors during unload
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flushToCloud();
+      }
+    };
+
+    window.addEventListener('pagehide', flushToCloud);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flushToCloud);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [authUser, buildSyncDigest]);
 
   // Synchronize Quant Analyst verdict -> Auto-block Wait & See symbols across Posisi AI & Bot Modal
   const handleQuantReportGenerated = useCallback(
@@ -2852,6 +2993,8 @@ export default function App() {
             onClearSymbolOverride={() => setQuantAnalystSymbolOverride(null)}
             onApplyToBotModal={applyQuantAnalystReport}
             onReportGenerated={handleQuantReportGenerated}
+            syncedHistory={quantAnalystHistory}
+            onHistoryChange={setQuantAnalystHistory}
             onOpenBotModal={() => {
               setActiveDesktopNav('bot-modal');
               setMobileTab('bot_modal');

@@ -1314,6 +1314,38 @@ export function useCapitalBot(params: {
     });
   }, []);
 
+  // Hydrate entire Bot Modal state from Cloud D1 sync
+  const hydrateBotState = useCallback(
+    (cloudBot: Partial<CapitalBotState> | null | undefined) => {
+      if (!cloudBot || typeof cloudBot !== 'object') return;
+      const initCap =
+        typeof cloudBot.initialCapitalUsdt === 'number' &&
+        Number.isFinite(cloudBot.initialCapitalUsdt) &&
+        cloudBot.initialCapitalUsdt >= 5
+          ? cloudBot.initialCapitalUsdt
+          : 50;
+      const cashBal =
+        typeof cloudBot.cashBalanceUsdt === 'number' &&
+        Number.isFinite(cloudBot.cashBalanceUsdt)
+          ? Math.max(0, cloudBot.cashBalanceUsdt)
+          : initCap;
+      const nextState: CapitalBotState = {
+        running: Boolean(cloudBot.running),
+        initialCapitalUsdt: initCap,
+        cashBalanceUsdt: cashBal,
+        startedAt: typeof cloudBot.startedAt === 'number' ? cloudBot.startedAt : null,
+        lastScanAt: typeof cloudBot.lastScanAt === 'number' ? cloudBot.lastScanAt : null,
+        totalScans: typeof cloudBot.totalScans === 'number' ? cloudBot.totalScans : 0,
+        positions: Array.isArray(cloudBot.positions) ? cloudBot.positions.slice(0, 120) : [],
+        logs: Array.isArray(cloudBot.logs) ? cloudBot.logs.slice(0, 60) : [],
+        activeStrategyPlan: cloudBot.activeStrategyPlan ?? null,
+      };
+      stateRef.current = nextState;
+      setBotState(nextState);
+    },
+    []
+  );
+
   return {
     botState,
     metrics,
@@ -1326,5 +1358,6 @@ export function useCapitalBot(params: {
     applyQuantAnalystReport,
     clearActiveStrategyPlan,
     cancelPendingForWaitSymbol,
+    hydrateBotState,
   };
 }
